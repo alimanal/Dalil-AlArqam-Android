@@ -17,6 +17,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 
 @RunWith(RobolectricTestRunner::class)
@@ -65,6 +66,41 @@ class SqliteSourceFileStoreTests {
             assertTrue(progress.zipWithNext().all { (before, after) -> after > before })
             assertTrue(File(staged.file.parentFile, staged.file.name + ".part").exists().not())
             assertEquals(1, store.listStagedSources().size)
+            assertTrue(store.delete(staged.file))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun stageUsesOneAllocatableSpaceCheckForSmallMultiChunkDatabaseCopy() = runBlocking {
+        val root = createTempDirectory("sqlite-source-space-checks-").toFile()
+        try {
+            val app = RuntimeEnvironment.getApplication()
+            val uri = Uri.parse("content://test.provider/multi-chunk.db")
+            val sourceBytes = ByteArray(3 * 1024 * 1024 + 17) { index ->
+                ((index * 13 + 7) and 0xff).toByte()
+            }
+            "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII).copyInto(sourceBytes)
+            shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(sourceBytes))
+            val allocatableSpaceChecks = AtomicInteger()
+            val store = SqliteSourceFileStore(
+                app.contentResolver,
+                root,
+                app
+            ) { _, _ ->
+                allocatableSpaceChecks.incrementAndGet()
+                Long.MAX_VALUE
+            }
+
+            val staged = store.stage(uri, expectedSizeBytes = sourceBytes.size.toLong())
+
+            assertTrue(staged.file.readBytes().contentEquals(sourceBytes))
+            assertEquals(
+                "Files smaller than the 64 MiB re-check interval must call the expensive provider once, before copying.",
+                1,
+                allocatableSpaceChecks.get()
+            )
             assertTrue(store.delete(staged.file))
         } finally {
             root.deleteRecursively()

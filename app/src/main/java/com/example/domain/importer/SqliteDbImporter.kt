@@ -328,8 +328,64 @@ object SqliteDbImporter {
     }
 
     /**
+     * Returns an immediate approximate row count without walking the complete source table.
+     * MAX(rowid) uses the table B-tree edge for ordinary rowid tables; sqlite_stat1 is a
+     * fallback for WITHOUT ROWID sources and schemas with no accessible rowid alias.
+     */
+    fun estimateSourceRows(
+        file: File,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        passphrase: String? = null
+    ): Long {
+        val tableInfo = tables.firstOrNull { it.name == config.namesTable } ?: return -1L
+        val quotedTable = quoteIdentifier(tableInfo.name)
+        val declaredColumns = tableInfo.columns.map { it.name.lowercase() }.toSet()
+        val rowIdAlias = if (tableInfo.supportsRowId) {
+            listOf("rowid", "_rowid_", "oid").firstOrNull { it !in declaredColumns }
+                ?: tableInfo.columns.singleOrNull {
+                    it.isPrimaryKey && it.type.trim().equals("INTEGER", ignoreCase = true)
+                }?.name
+        } else null
+        val isPlaintext = isPlaintextSqliteFile(file) && passphrase.isNullOrEmpty()
+
+        fun queryEstimate(query: (String, Array<String>?) -> android.database.Cursor): Long {
+            if (rowIdAlias != null && config.joinMode == SqliteJoinMode.SINGLE_TABLE) {
+                val expression = quoteIdentifier(rowIdAlias)
+                query("SELECT COALESCE(MAX($expression), 0) FROM $quotedTable", null).use { cursor ->
+                    if (cursor.moveToFirst()) return cursor.getLong(0).coerceAtLeast(0L)
+                }
+            }
+            // sqlite_stat1 stores an approximate table cardinality in the first token.
+            val stat = runCatching {
+                query(
+                    "SELECT stat FROM sqlite_stat1 WHERE tbl = ? ORDER BY CASE WHEN idx IS NULL THEN 0 ELSE 1 END LIMIT 1",
+                    arrayOf(tableInfo.name)
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            }.getOrNull()
+            return stat?.substringBefore(' ')?.toLongOrNull()?.coerceAtLeast(0L) ?: -1L
+        }
+
+        return runCatching {
+            if (isPlaintext) {
+                SQLiteDatabase.openDatabase(
+                    file.absolutePath, null,
+                    SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                ).use { db -> queryEstimate { sql, args -> db.rawQuery(sql, args) } }
+            } else {
+                require(!passphrase.isNullOrEmpty()) { "قاعدة البيانات مشفرة؛ أدخل كلمة المرور." }
+                System.loadLibrary("sqlcipher")
+                CipherSQLiteDatabase.openDatabase(
+                    file.absolutePath, passphrase, null, CipherSQLiteDatabase.OPEN_READONLY, null
+                ).use { db -> queryEstimate { sql, args -> db.rawQuery(sql, args) } }
+            }
+        }.getOrDefault(-1L)
+    }
+
+    /**
      * Streams source rows in bounded batches. It never materializes the whole source database
-     * as a List, which is essential for multi-gigabyte databases.
+     * as a List, which is essential for multi-gigabyte databases. maxSourceRows is used by the
+     * lightweight external-source preview and deliberately stops after a bounded sample.
      */
     suspend fun forEachCandidateBatch(
         file: File,
@@ -337,6 +393,7 @@ object SqliteDbImporter {
         config: SqliteMappingConfig,
         passphrase: String? = null,
         batchSize: Int = 500,
+        maxSourceRows: Int? = null,
         onRowsScanned: (Long) -> Unit = {},
         startAfterSourceRows: Long = 0L,
         startAfterSourceKey: Long? = null,
@@ -347,6 +404,11 @@ object SqliteDbImporter {
         onBatch: suspend (List<ParsedContactCandidate>) -> Unit
     ): Int {
         require(batchSize in 1..5000) { "حجم الدفعة غير صالح" }
+        require(maxSourceRows == null || maxSourceRows in 1..10_000) { "حد المعاينة غير صالح" }
+        require(maxSourceRows == null || (
+            startAfterSourceRows == 0L && startAfterSourceKey == null &&
+                startAfterSourceCursorToken.isNullOrBlank()
+        )) { "المعاينة المحدودة لا تدعم الاستئناف" }
         require(startAfterSourceRows >= 0L) { "موضع الاستئناف غير صالح" }
         val validTables = tables.associateBy { it.name }
         val namesTableInfo = validTables[config.namesTable]
@@ -774,6 +836,13 @@ object SqliteDbImporter {
             } else baseSelectQuery
             queryArgs = null
         }
+        // All bounded-preview calls start at the beginning, so every query shape can use
+        // one SQL LIMIT without OFFSET or a second query over the source.
+        val effectiveSelectQuery = if (maxSourceRows != null) {
+            "$selectQuery LIMIT $maxSourceRows"
+        } else {
+            selectQuery
+        }
         val phoneCount = config.phoneColumns.size
         val isPlaintext = isPlaintextSqliteFile(file)
         var processed = 0
@@ -890,7 +959,7 @@ object SqliteDbImporter {
                 null,
                 SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { db ->
-                db.rawQuery(selectQuery, queryArgs).use { cursor ->
+                db.rawQuery(effectiveSelectQuery, queryArgs).use { cursor ->
                     streamCursor(cursor)
                 }
             }

@@ -42,6 +42,7 @@ import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
 import com.example.domain.importer.SqliteImportSecretStore
 import com.example.domain.importer.SqliteImportTaskJournal
+import com.example.domain.importer.mapWithConcurrencyLimit
 import com.example.domain.importer.SpreadsheetImportTaskJournal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -129,7 +130,23 @@ data class DatabaseImportUiState(
     val isIndexing: Boolean = false,
     val executionResult: ImportExecutionResult? = null,
     val errorMessage: String? = null,
-    val infoMessage: String? = null
+    val infoMessage: String? = null,
+    val copyElapsedMs: Long = 0L,
+    val inspectionElapsedMs: Long = 0L,
+    val registrationElapsedMs: Long = 0L,
+    val batchSourceTotal: Int = 0,
+    val batchSourceCompleted: Int = 0,
+    val batchSourceRegistered: Int = 0,
+    val batchSourceFailures: List<String> = emptyList()
+)
+
+private data class ExternalSqliteBatchResult(
+    val fileName: String,
+    val sourceId: Long?,
+    val copyElapsedMs: Long,
+    val inspectionElapsedMs: Long,
+    val registrationElapsedMs: Long,
+    val error: String? = null
 )
 
 class ImportViewModel(application: Application) : AndroidViewModel(application) {
@@ -1586,6 +1603,208 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     // ==================== SQLITE DATABASE IMPORT ====================
 
+    /**
+     * Stages, inspects and registers several independent external databases with a strict
+     * four-worker ceiling. Every source remains a separate read-only file and Room metadata row.
+     */
+    fun loadDatabaseUris(uris: List<Uri>) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
+        val uniqueUris = uris.distinct()
+        if (uniqueUris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val activeWork = runCatching {
+                workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
+                    .any { !it.state.isFinished }
+            }.getOrDefault(false)
+            if (activeWork || !cleanupDbTempFile()) {
+                _dbState.value = DatabaseImportUiState(
+                    errorMessage = "تعذر بدء مجموعة قواعد SQLite لأن هناك مهمة أخرى نشطة أو نسخة مؤقتة لم تُحذف."
+                )
+                return@launch
+            }
+
+            activeDbSource = null
+            activeDbPassphrase = null
+            val startedAt = android.os.SystemClock.elapsedRealtime()
+            val progressLock = Any()
+            _dbState.value = DatabaseImportUiState(
+                isLoading = true,
+                batchSourceTotal = uniqueUris.size,
+                infoMessage = "تجهيز ${uniqueUris.size} قواعد SQLite بأربعة عمال متوازيين..."
+            )
+            val results = uniqueUris.mapWithConcurrencyLimit(maxConcurrency = SQLITE_BATCH_WORKERS) { uri ->
+                val fileName = runCatching { resolveFileName(uri) }.getOrNull() ?: uri.lastPathSegment ?: "external.db"
+                var stagedFile: File? = null
+                var ownershipTransferred = false
+                var copyElapsedMs = 0L
+                var inspectionElapsedMs = 0L
+                var registrationElapsedMs = 0L
+                var sourceId: Long? = null
+                var errorMessage: String? = null
+                try {
+                    require(isSupportedExternalSqliteName(fileName)) {
+                        "امتداد غير مدعوم: $fileName"
+                    }
+                    val copyStartedAt = android.os.SystemClock.elapsedRealtime()
+                    val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                        runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
+                    } ?: throw IllegalStateException("تعذر فتح مستند SAF: $fileName")
+                    val staged = sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize)
+                    stagedFile = staged.file
+                    copyElapsedMs = android.os.SystemClock.elapsedRealtime() - copyStartedAt
+
+                    val inspectionStartedAt = android.os.SystemClock.elapsedRealtime()
+                    val tables = SqliteDbImporter.inspectDatabase(staged.file)
+                    val config = SqliteDbImporter.autoSuggestMapping(tables)
+                        ?: throw IllegalArgumentException("تعذر تحديد جدول الأسماء والأرقام تلقائياً في $fileName.")
+                    require(config.phoneColumns.isNotEmpty()) {
+                        "لم يُعثر على عمود أرقام مناسب في $fileName."
+                    }
+                    inspectionElapsedMs = android.os.SystemClock.elapsedRealtime() - inspectionStartedAt
+
+                    val registrationStartedAt = android.os.SystemClock.elapsedRealtime()
+                    val registration = app.container.externalSqliteSources.registerStagedFile(
+                        stagedFile = staged.file,
+                        contentHash = staged.sha256,
+                        sizeBytes = staged.sizeBytes,
+                        displayName = fileName,
+                        tableName = config.namesTable,
+                        nameColumn = config.nameColumn,
+                        phoneColumn = config.phoneColumns.first(),
+                        phoneColumns = config.phoneColumns,
+                        validatePhoneColumnsInSourceTable = config.joinMode == SqliteJoinMode.SINGLE_TABLE,
+                        persistLegacySingleTableMapping = config.joinMode == SqliteJoinMode.SINGLE_TABLE
+                    )
+                    ownershipTransferred = true
+                    val registeredId = registration.source.id
+                    sourceId = registeredId
+                    app.container.externalSqliteSources.saveMappingConfig(registeredId, config)
+                    // Validate both name and phone index readiness while this source still
+                    // occupies one of the four bounded preparation workers.
+                    app.container.externalSqliteSources.prepareSource(registeredId)
+                    registrationElapsedMs = android.os.SystemClock.elapsedRealtime() - registrationStartedAt
+                } catch (error: Exception) {
+                    errorMessage = error.message ?: error.javaClass.simpleName
+                } finally {
+                    if (!ownershipTransferred) {
+                        stagedFile?.let { runCatching { sqliteSourceFileStore.delete(it) } }
+                    }
+                }
+
+                val result = ExternalSqliteBatchResult(
+                    fileName = fileName,
+                    sourceId = sourceId,
+                    copyElapsedMs = copyElapsedMs,
+                    inspectionElapsedMs = inspectionElapsedMs,
+                    registrationElapsedMs = registrationElapsedMs,
+                    error = errorMessage
+                )
+                synchronized(progressLock) {
+                    val current = _dbState.value
+                    val completed = current.batchSourceCompleted + 1
+                    val newlyRegistered = current.batchSourceRegistered + if (sourceId != null) 1 else 0
+                    val failures = if (errorMessage == null) current.batchSourceFailures
+                        else current.batchSourceFailures + "$fileName: $errorMessage"
+                    _dbState.value = current.copy(
+                        batchSourceCompleted = completed,
+                        batchSourceRegistered = newlyRegistered,
+                        batchSourceFailures = failures,
+                        copyElapsedMs = current.copyElapsedMs + copyElapsedMs,
+                        inspectionElapsedMs = current.inspectionElapsedMs + inspectionElapsedMs,
+                        registrationElapsedMs = current.registrationElapsedMs + registrationElapsedMs,
+                        infoMessage = "اكتمل تجهيز $completed من ${uniqueUris.size} قواعد؛ المسجلة $newlyRegistered."
+                    )
+                }
+                result
+            }
+
+            val registeredIds = results.mapNotNull { it.sourceId }
+            val totalElapsedMs = android.os.SystemClock.elapsedRealtime() - startedAt
+            val failures = results.filter { it.error != null }.map { "${it.fileName}: ${it.error}" }
+            _dbState.value = _dbState.value.copy(
+                isLoading = false,
+                batchSourceCompleted = uniqueUris.size,
+                batchSourceRegistered = registeredIds.size,
+                batchSourceFailures = failures,
+                infoMessage = buildString {
+                    append("اكتمل ربط ${registeredIds.size} من ${uniqueUris.size} قواعد SQLite كمصادر خارجية مستقلة.")
+                    append(" إجمالي زمن المجموعة: ${totalElapsedMs} ms.")
+                    if (failures.isNotEmpty()) append(" تعذر ربط ${failures.size} ملفات؛ راجع تفاصيل الأخطاء.")
+                },
+                errorMessage = failures.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                fileName = null,
+                tables = emptyList(),
+                mappingConfig = null,
+                tempFilePath = null,
+                copyElapsedMs = results.sumOf { it.copyElapsedMs },
+                inspectionElapsedMs = results.sumOf { it.inspectionElapsedMs },
+                registrationElapsedMs = results.sumOf { it.registrationElapsedMs }
+            )
+
+            // Statistics can scan millions of rows; keep this work off the registration path.
+            viewModelScope.launch(Dispatchers.IO) {
+                registeredIds.forEach { sourceId ->
+                    runCatching { app.container.externalSqliteSources.refreshSourceStatistics(sourceId) }
+                }
+            }
+        }
+    }
+
+    fun loadDatabaseTree(treeUri: Uri) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val files = runCatching { findExternalSqliteDocuments(treeUri) }.getOrElse { error ->
+                _dbState.value = DatabaseImportUiState(
+                    errorMessage = "تعذر فحص مجلد قواعد SQLite: ${error.message ?: "خطأ غير متوقع"}"
+                )
+                return@launch
+            }
+            if (files.isEmpty()) {
+                _dbState.value = DatabaseImportUiState(errorMessage = "لم يُعثر على ملفات .db أو .sqlite داخل المجلد المحدد.")
+                return@launch
+            }
+            loadDatabaseUris(files)
+        }
+    }
+
+    private fun findExternalSqliteDocuments(treeUri: Uri): List<Uri> {
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        val pending = java.util.ArrayDeque<Pair<String, Int>>()
+        pending.add(rootDocumentId to 0)
+        val found = mutableListOf<Uri>()
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        while (pending.isNotEmpty() && found.size < MAX_EXTERNAL_SQLITE_FILES) {
+            val (parentId, depth) = pending.removeFirst()
+            if (depth >= MAX_EXTERNAL_SQLITE_FOLDER_DEPTH) continue
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+            app.contentResolver.query(childrenUri, columns, null, null, null)?.use { cursor ->
+                val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext() && found.size < MAX_EXTERNAL_SQLITE_FILES) {
+                    val documentId = cursor.getString(idIndex) ?: continue
+                    val displayName = cursor.getString(nameIndex).orEmpty()
+                    val mimeType = cursor.getString(mimeIndex).orEmpty()
+                    if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        pending.add(documentId to depth + 1)
+                    } else if (isSupportedExternalSqliteName(displayName)) {
+                        found += DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    private fun isSupportedExternalSqliteName(fileName: String): Boolean {
+        val extension = fileName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        return extension in setOf("db", "sqlite", "sqlite3")
+    }
+
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -1609,11 +1828,23 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             activeDbPassphrase = passphrase
             try {
                 val fileName = resolveFileName(uri) ?: "external.db"
+                val copyStartedAt = android.os.SystemClock.elapsedRealtime()
                 val isZipArchive = fileName.endsWith(".zip", ignoreCase = true)
                 val source = openSqliteSource(uri, isZipArchive)
+                val copyElapsedMs = android.os.SystemClock.elapsedRealtime() - copyStartedAt
                 activeDbSource = source
+                val inspectionStartedAt = android.os.SystemClock.elapsedRealtime()
                 val tables = SqliteDbImporter.inspectDatabase(source.file, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
+                val estimatedRows = suggested?.let {
+                    SqliteDbImporter.estimateSourceRows(source.file, tables, it, passphrase)
+                } ?: -1L
+                val displayTables = tables.map { table ->
+                    if (suggested?.namesTable == table.name && estimatedRows >= 0L) {
+                        table.copy(estimatedRowCount = estimatedRows)
+                    } else table
+                }
+                val inspectionElapsedMs = android.os.SystemClock.elapsedRealtime() - inspectionStartedAt
                 // Use the bounded-memory path for every DB; skip a full preview pass.
                 val streaming = true
 
@@ -1626,9 +1857,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     isStreamingImport = streaming,
                     needsPassphrase = false,
                     encryptedDatabase = !passphrase.isNullOrEmpty(),
-                    tables = tables,
+                    tables = displayTables,
                     mappingConfig = suggested,
-                    infoMessage = "تم فحص بنية القاعدة فقط دون عدّ الصفوف. بعد تحديد الجداول والأعمدة سيبدأ الاستيراد مباشرة على دفعات."
+                    copyElapsedMs = copyElapsedMs,
+                    inspectionElapsedMs = inspectionElapsedMs,
+                    infoMessage = "تم تجهيز المصدر وفحص السكيمة دون مسح سجلاته. زمن النسخ: ${copyElapsedMs} ms • فحص السكيمة: ${inspectionElapsedMs} ms."
                 )
             } catch (e: SqliteDbInspectionException) {
                 val source = activeDbSource
@@ -1660,16 +1893,28 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             _dbState.value = current.copy(isLoading = true, errorMessage = null)
             try {
                 val tempFile = File(path)
+                val inspectionStartedAt = android.os.SystemClock.elapsedRealtime()
                 val tables = SqliteDbImporter.inspectDatabase(tempFile, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
+                val estimatedRows = suggested?.let {
+                    SqliteDbImporter.estimateSourceRows(tempFile, tables, it, passphrase)
+                } ?: -1L
+                val displayTables = tables.map { table ->
+                    if (suggested?.namesTable == table.name && estimatedRows >= 0L) {
+                        table.copy(estimatedRowCount = estimatedRows)
+                    } else table
+                }
+                val inspectionElapsedMs = android.os.SystemClock.elapsedRealtime() - inspectionStartedAt
                 _dbState.value = current.copy(
                     isLoading = false,
                     isStreamingImport = true,
                     needsPassphrase = false,
                     encryptedDatabase = true,
-                    tables = tables,
+                    tables = displayTables,
                     mappingConfig = suggested,
-                    errorMessage = null
+                    inspectionElapsedMs = inspectionElapsedMs,
+                    errorMessage = null,
+                    infoMessage = "اكتمل فحص قاعدة SQLCipher خلال ${inspectionElapsedMs} ms."
                 )
             } catch (e: Exception) {
                 _dbState.value = current.copy(
@@ -1700,6 +1945,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             _dbState.value = state.copy(isLoading = true, errorMessage = null)
             try {
+                val registrationStartedAt = android.os.SystemClock.elapsedRealtime()
                 val registration = app.container.externalSqliteSources.registerStagedFile(
                     stagedFile = source.file,
                     contentHash = source.contentHash,
@@ -1720,12 +1966,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 // Re-check the final saved mapping so the UI reports the actual native
                 // phone/name index states (rather than leaving the default PENDING label).
-                app.container.externalSqliteSources.prepareSource(registration.source.id)
+                val registrationElapsedMs = android.os.SystemClock.elapsedRealtime() - registrationStartedAt
                 // Ownership has moved to the registry, or the duplicate staging copy was removed.
                 stagedDbFile = null
                 activeDbSource = null
                 activeDbPassphrase = null
                 _dbState.value = DatabaseImportUiState(
+                    copyElapsedMs = state.copyElapsedMs,
+                    inspectionElapsedMs = state.inspectionElapsedMs,
+                    registrationElapsedMs = registrationElapsedMs,
                     infoMessage = buildString {
                         append(
                             if (registration.alreadyRegistered) {
@@ -1745,11 +1994,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 )
-                // Exact aggregate statistics are calculated separately from search/indexing.
-                // This may read the source table once, but never writes to the external DB.
-                runCatching {
-                    app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id)
-                }.fold(onSuccess = {}, onFailure = {})
+                // Native index-state verification and aggregate statistics must not block the
+                // registration UI. Statistics are read-only and may scan a very large source.
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { app.container.externalSqliteSources.prepareSource(registration.source.id) }
+                    runCatching { app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id) }
+                }
             } catch (error: Exception) {
                 _dbState.value = _dbState.value.copy(
                     isLoading = false,
@@ -1795,7 +2045,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         previewSummary = summary,
                         preparedEntries = emptyList(),
                         reimportDiff = null,
-                        infoMessage = "اكتملت المعاينة المتدرجة. لم تُنشأ قائمة ضخمة في الذاكرة؛ عدد التكرارات التفصيلي غير محسوب لهذا الحجم، وأي استيراد سابق سيبقى محفوظاً كمصدر مستقل."
+                        infoMessage = buildString {
+                            append("اكتملت معاينة عينة أول 200 صف فقط دون مسح الجدول كاملاً.")
+                            if (summary.sourceRowsCount >= 0L) {
+                                append(" إجمالي الصفوف التقديري: ${summary.sourceRowsCount}.")
+                            }
+                            append(" النسب والعدادات المعروضة تخص العينة فقط.")
+                        }
                     )
                 } else {
                     val candidates = SqliteDbImporter.extractCandidates(
@@ -1975,6 +2231,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     companion object {
+        private const val SQLITE_BATCH_WORKERS = 4
+        private const val MAX_EXTERNAL_SQLITE_FILES = 500
+        private const val MAX_EXTERNAL_SQLITE_FOLDER_DEPTH = 32
         private const val STREAMING_SQLITE_THRESHOLD_BYTES = 64L * 1024L * 1024L
         private const val FOLDER_PREVIEW_ROWS = 50
         private const val MAX_FOLDER_DEPTH = 32

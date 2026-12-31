@@ -323,7 +323,12 @@ class ImportEngine(
         var invalidCount = 0
         var nameOnlyCount = 0
         val samples = ArrayList<ParsedContactCandidate>(15)
-        var sourceRowsCount = 0L
+        val sourceRowsCount = SqliteDbImporter.estimateSourceRows(
+            file = file,
+            tables = tables,
+            config = config,
+            passphrase = passphrase
+        )
 
         SqliteDbImporter.forEachCandidateBatch(
             file = file,
@@ -331,7 +336,7 @@ class ImportEngine(
             config = config,
             passphrase = passphrase,
             batchSize = 500,
-            onRowsScanned = { rows -> sourceRowsCount = rows }
+            maxSourceRows = SQLITE_EXTERNAL_PREVIEW_SOURCE_ROWS
         ) { batch ->
             requireImportPermission()
             for (candidate in batch) {
@@ -363,7 +368,8 @@ class ImportEngine(
             duplicateRecordsCount = -1,
             sampleRows = samples,
             existingSourceIdForReimport = null,
-            sourceRowsCount = sourceRowsCount
+            sourceRowsCount = sourceRowsCount,
+            isSampledPreview = true
         )
     }
 
@@ -1109,6 +1115,7 @@ class ImportEngine(
 
     companion object {
         private const val DUPLICATE_LOOKUP_BATCH_SIZE = 250
+        private const val SQLITE_EXTERNAL_PREVIEW_SOURCE_ROWS = 200
 
         internal const val SQLITE_IMPORT_BATCH_SIZE = 1_000
         private const val MIN_ESTIMATED_IMPORT_BYTES_PER_ENTRY = 768L

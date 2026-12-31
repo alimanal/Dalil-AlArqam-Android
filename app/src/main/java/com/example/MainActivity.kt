@@ -1067,6 +1067,8 @@ fun DaleelRootApp(
                                 ImportDatabaseScreen(
                                     state = dbState,
                                     onPickDatabase = { importVm.loadDatabaseUri(it) },
+                                    onPickDatabases = { importVm.loadDatabaseUris(it) },
+                                    onPickDatabaseFolder = { importVm.loadDatabaseTree(it) },
                                     onSubmitPassphrase = { importVm.inspectTempDatabaseWithPassphrase(it) },
                                     onUpdateMapping = { importVm.updateDatabaseMapping(it) },
                                     onGeneratePreview = { importVm.generateDatabasePreview(it) },
