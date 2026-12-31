@@ -17,6 +17,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.getWorkInfoByIdFlow
 import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.data.db.entity.DirectoryEntryEntity
@@ -31,6 +32,7 @@ import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.importer.SqliteDbImporter
 import com.example.domain.importer.SqliteSourceFileStore
+import com.example.domain.importer.RarExtractionWorker
 import com.example.domain.importer.SqliteDbInspectionException
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteJoinMode
@@ -1646,7 +1648,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
                         runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
                     } ?: throw IllegalStateException("تعذر فتح مستند SAF: $fileName")
-                    val staged = sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize)
+                    val staged = stageExternalSqliteDocument(uri, sourceSize)
                     stagedFile = staged.file
                     copyElapsedMs = android.os.SystemClock.elapsedRealtime() - copyStartedAt
 
@@ -2169,13 +2171,86 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      * Stage a private, seekable copy instead; SQLite and SQLCipher then receive a normal app-owned
      * path. The source document is opened read-only and is never modified.
      */
+    private suspend fun stageExternalSqliteDocument(
+        uri: Uri,
+        expectedSizeBytes: Long,
+        onInlineProgress: (Long) -> Unit = {}
+    ): SqliteSourceFileStore.StagedSource {
+        // The compressed archive length does not reveal the uncompressed entry size. Route every
+        // RAR through the serialized foreground worker so even a small compressed 26 GiB entry
+        // cannot accidentally run as an ordinary in-process staging operation.
+        if (!sqliteSourceFileStore.isRarArchive(uri)) {
+            return sqliteSourceFileStore.stage(uri, expectedSizeBytes, onInlineProgress)
+        }
+
+        // SAF's persistable grant lets WorkManager reopen the original document after process death.
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val request = OneTimeWorkRequestBuilder<RarExtractionWorker>()
+            .setInputData(
+                workDataOf(
+                    RarExtractionWorker.KEY_URI to uri.toString(),
+                    RarExtractionWorker.KEY_EXPECTED_SIZE to expectedSizeBytes
+                )
+            )
+            .addTag(RarExtractionWorker.TAG)
+            .build()
+        // A single append-only chain prevents several multi-gigabyte decompressions from
+        // competing for the device's native memory and internal storage at the same time.
+        workManager.enqueueUniqueWork(
+            RAR_EXTRACTION_UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        ).result.get()
+
+        val workInfo = workManager.getWorkInfoByIdFlow(request.id).first { info ->
+            if (info != null) {
+                val stage = info.progress.getString(RarExtractionWorker.KEY_STAGE)
+                if (!stage.isNullOrBlank()) {
+                    _dbState.value = _dbState.value.copy(infoMessage = stage)
+                }
+            }
+            info?.state?.isFinished == true
+        } ?: throw IllegalStateException("تعذر استرجاع حالة مهمة استخراج RAR.")
+        if (workInfo.state != WorkInfo.State.SUCCEEDED) {
+            throw IllegalStateException(
+                workInfo.outputData.getString(RarExtractionWorker.KEY_ERROR)
+                    ?: "فشلت مهمة استخراج قاعدة البيانات من RAR."
+            )
+        }
+
+        val path = workInfo.outputData.getString(RarExtractionWorker.KEY_RESULT_PATH)
+            ?: throw IllegalStateException("لم تُرجع مهمة RAR مسار قاعدة البيانات المستخرجة.")
+        val stagedFile = File(path)
+        val expectedDirectory = File(app.filesDir, "sqlite-sources").canonicalFile
+        check(stagedFile.canonicalFile.parentFile == expectedDirectory && stagedFile.isFile) {
+            "مسار staging الذي أعادته مهمة RAR غير صالح."
+        }
+        val size = workInfo.outputData.getLong(RarExtractionWorker.KEY_RESULT_SIZE, -1L)
+        val sha256 = workInfo.outputData.getString(RarExtractionWorker.KEY_RESULT_SHA256)
+            ?: throw IllegalStateException("لم تُرجع مهمة RAR بصمة SHA-256.")
+        check(size >= 16L && stagedFile.length() == size) {
+            "حجم ملف قاعدة البيانات المستخرج لا يطابق نتيجة مهمة RAR."
+        }
+        return SqliteSourceFileStore.StagedSource(
+            file = stagedFile,
+            originalUri = uri.toString(),
+            sizeBytes = size,
+            sha256 = sha256
+        )
+    }
+
     private suspend fun openSqliteSource(uri: Uri): OpenedSqliteSource {
         // stage() detects SQLite, ZIP, RAR4 and RAR5 from content signatures.
         // The compressed SAF source remains read-only; only the extracted DB is staged.
         val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
             runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
         } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
-        val staged = sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize) { copied ->
+        val staged = stageExternalSqliteDocument(uri, sourceSize) { copied ->
             _dbState.value = _dbState.value.copy(
                 infoMessage = "تجهيز قاعدة البيانات في مساحة داخلية آمنة: ${formatSize(copied)}"
             )
@@ -2221,6 +2296,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         private const val SQLITE_BATCH_WORKERS = 4
+        private const val RAR_EXTRACTION_UNIQUE_WORK_NAME = "large-rar-extraction-queue"
         private const val MAX_EXTERNAL_SQLITE_FILES = 500
         private const val MAX_EXTERNAL_SQLITE_FOLDER_DEPTH = 32
         private const val STREAMING_SQLITE_THRESHOLD_BYTES = 64L * 1024L * 1024L

@@ -120,6 +120,7 @@ import com.example.ui.screens.AppInfoScreen
 import com.example.ui.screens.BackupRestoreScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.ExceptionsScreen
+import com.example.ui.screens.ExternalDbExplorerScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.ImportDatabaseScreen
 import com.example.ui.screens.ImportSpreadsheetScreen
@@ -424,6 +425,7 @@ fun DaleelRootApp(
                 DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
                 DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
                 DrawerNavItem("المصادر المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources", "إدارة الدليل"),
+                DrawerNavItem("مستعرض القواعد المرتبطة", Icons.Filled.TableChart, AppRoute.ExternalDbExplorer, "nav_external_explorer", "إدارة الدليل"),
                 DrawerNavItem("أرقام تحتاج مراجعة", Icons.Filled.ErrorOutline, AppRoute.InvalidNumbers, "nav_invalid", "إدارة الدليل"),
                 DrawerNavItem("قائمة الاستثناءات", Icons.Filled.Block, AppRoute.Exceptions, "nav_exceptions", "إدارة الدليل"),
                 DrawerNavItem("التصنيفات", Icons.Filled.Category, AppRoute.Categories, "nav_categories", "إدارة الدليل"),
@@ -444,6 +446,7 @@ fun DaleelRootApp(
             currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true -> "استيراد SQLite"
             currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true -> "إدارة قاعدة البيانات"
             currentDestination?.hasRoute<AppRoute.ManageSources>() == true -> "الملفات المستوردة"
+            currentDestination?.hasRoute<AppRoute.ExternalDbExplorer>() == true -> "مستعرض القواعد الخارجية"
             currentDestination?.hasRoute<AppRoute.InvalidNumbers>() == true -> "الأرقام غير الصالحة"
             currentDestination?.hasRoute<AppRoute.Exceptions>() == true -> "قائمة الاستثناءات"
             currentDestination?.hasRoute<AppRoute.Categories>() == true -> "إدارة التصنيفات"
@@ -524,7 +527,7 @@ fun DaleelRootApp(
                                 it.route == AppRoute.SearchByName || it.route == AppRoute.SearchByPhone ||
                                 it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo ||
                                 it.route == AppRoute.SmsAssociationSearch || it.route == AppRoute.ImportDatabase ||
-                                it.route == AppRoute.ManageSources
+                                it.route == AppRoute.ManageSources || it.route == AppRoute.ExternalDbExplorer
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
                             Text(
@@ -554,6 +557,7 @@ fun DaleelRootApp(
                                         "nav_import_db" -> currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true
                                         "nav_manage_db" -> currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true
                                         "nav_sources" -> currentDestination?.hasRoute<AppRoute.ManageSources>() == true
+                                         "nav_external_explorer" -> currentDestination?.hasRoute<AppRoute.ExternalDbExplorer>() == true
                                         "nav_invalid" -> currentDestination?.hasRoute<AppRoute.InvalidNumbers>() == true
                                         "nav_exceptions" -> currentDestination?.hasRoute<AppRoute.Exceptions>() == true
                                         "nav_categories" -> currentDestination?.hasRoute<AppRoute.Categories>() == true
@@ -763,7 +767,8 @@ fun DaleelRootApp(
                                         if (isOwner || it == AppRoute.Home || it == AppRoute.Search ||
                                             it == AppRoute.SearchByName || it == AppRoute.SearchByPhone ||
                                             it == AppRoute.SmsAssociationSearch || it == AppRoute.AppInfo ||
-                                            it == AppRoute.ImportDatabase || it == AppRoute.ManageSources
+                                            it == AppRoute.ImportDatabase || it == AppRoute.ManageSources ||
+                                            it == AppRoute.ExternalDbExplorer
                                         ) navigateTo(it)
                                     },
                                 )
@@ -1177,6 +1182,11 @@ fun DaleelRootApp(
                                     },
                                     isOwner = isOwner
                                 )
+                            }
+
+                            composable<AppRoute.ExternalDbExplorer> {
+                                val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
+                                ExternalDbExplorerScreen(sources = externalSqliteSources)
                             }
 
                             composable<AppRoute.InvalidNumbers> {

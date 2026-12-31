@@ -13,6 +13,7 @@ sealed interface AppRoute {
     @Serializable data object ImportDatabase : AppRoute
     @Serializable data class ManageDatabase(val initialTab: Int = 0) : AppRoute
     @Serializable data object ManageSources : AppRoute
+    @Serializable data object ExternalDbExplorer : AppRoute
     @Serializable data object InvalidNumbers : AppRoute
     @Serializable data object Exceptions : AppRoute
     @Serializable data object Categories : AppRoute

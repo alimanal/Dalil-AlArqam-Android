@@ -1,0 +1,474 @@
+package com.example.domain.importer
+
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase as FrameworkSQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
+import com.example.data.db.entity.ExternalSqliteSourceEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.ArrayDeque
+import java.util.Locale
+
+/**
+ * Read-only explorer for registered external SQLite/SQLCipher files. It never writes to
+ * the source and never maps source rows into the application's Room database.
+ */
+object ExternalSqliteExplorerRepository {
+    data class ColumnInfo(
+        val name: String,
+        val type: String,
+        val notNull: Boolean,
+        val primaryKeyOrder: Int
+    )
+
+    data class TableInfo(
+        val name: String,
+        val estimatedRows: Long?,
+        val rowIdColumn: String?,
+        val columns: List<ColumnInfo>,
+        val indexedColumns: Set<String>
+    ) {
+        val hasRowId: Boolean get() = rowIdColumn != null
+    }
+
+    data class Relationship(
+        val childTable: String,
+        val childColumn: String,
+        val parentTable: String,
+        val parentColumn: String,
+        val inferred: Boolean
+    )
+
+    data class Schema(
+        val tables: List<TableInfo>,
+        val relationships: List<Relationship>
+    )
+
+    data class Record(
+        val table: String,
+        val rowId: Long,
+        val fields: List<Pair<String, String?>>
+    )
+
+    data class SearchHit(
+        val table: String,
+        val rowId: Long,
+        val column: String,
+        val value: String?
+    )
+
+    data class TablePage(
+        val rows: List<Record>,
+        val nextRowId: Long?,
+        val hasMore: Boolean
+    )
+
+    data class RelatedSection(
+        val title: String,
+        val table: String,
+        val relationship: Relationship,
+        val records: List<Record>
+    )
+
+    data class RecordDetails(
+        val record: Record,
+        val related: List<RelatedSection>
+    )
+
+    private class ReadOnlyHandle(
+        val query: (String, Array<String>?) -> Cursor,
+        val close: () -> Unit
+    )
+
+    suspend fun inspect(source: ExternalSqliteSourceEntity, passphrase: String? = null): Schema =
+        withContext(Dispatchers.IO) {
+            withHandle(source, passphrase) { db ->
+                val tableDefinitions = mutableListOf<Pair<String, String>>()
+                db.query(
+                    "SELECT name, COALESCE(sql, '') FROM sqlite_master " +
+                        "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                    null
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        tableDefinitions += cursor.getString(0) to cursor.getString(1)
+                    }
+                }
+
+                val tables = tableDefinitions.map { (tableName, createSql) ->
+                    val columns = mutableListOf<ColumnInfo>()
+                    db.query("PRAGMA table_info(${quote(tableName)})", null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            columns += ColumnInfo(
+                                name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                                type = cursor.getString(cursor.getColumnIndexOrThrow("type")).orEmpty(),
+                                notNull = cursor.getInt(cursor.getColumnIndexOrThrow("notnull")) != 0,
+                                primaryKeyOrder = cursor.getInt(cursor.getColumnIndexOrThrow("pk"))
+                            )
+                        }
+                    }
+                    val indexed = linkedSetOf<String>()
+                    // The first primary-key column is the only guaranteed leading lookup key.
+                    columns.filter { it.primaryKeyOrder > 0 }
+                        .minByOrNull { it.primaryKeyOrder }?.let { indexed += it.name }
+                    db.query("PRAGMA index_list(${quote(tableName)})", null).use { indexes ->
+                        while (indexes.moveToNext()) {
+                            val indexName = indexes.getString(indexes.getColumnIndexOrThrow("name"))
+                            db.query("PRAGMA index_info(${quote(indexName)})", null).use { indexColumns ->
+                                while (indexColumns.moveToNext()) {
+                                    val sequenceIndex = indexColumns.getColumnIndex("seqno")
+                                    val nameIndex = indexColumns.getColumnIndex("name")
+                                    // A composite index only guarantees an indexed lookup on its
+                                    // leading column; do not advertise later columns as fast paths.
+                                    if (sequenceIndex >= 0 && indexColumns.getInt(sequenceIndex) == 0 &&
+                                        nameIndex >= 0 && !indexColumns.isNull(nameIndex)
+                                    ) {
+                                        indexed += indexColumns.getString(nameIndex)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val rowIdColumn = if (createSql.contains("WITHOUT ROWID", ignoreCase = true)) {
+                        null
+                    } else {
+                        listOf("rowid", "_rowid_", "oid").firstOrNull { candidate ->
+                            columns.none { it.name.equals(candidate, ignoreCase = true) }
+                        }
+                    }
+                    TableInfo(
+                        name = tableName,
+                        estimatedRows = estimateRows(db, tableName, rowIdColumn),
+                        rowIdColumn = rowIdColumn,
+                        columns = columns,
+                        indexedColumns = indexed
+                    )
+                }
+
+                val tableByName = tables.associateBy { it.name }
+                val relationships = linkedSetOf<Relationship>()
+                for (table in tables) {
+                    db.query("PRAGMA foreign_key_list(${quote(table.name)})", null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val parent = cursor.getString(cursor.getColumnIndexOrThrow("table"))
+                            val childColumn = cursor.getString(cursor.getColumnIndexOrThrow("from"))
+                            val targetColumn = cursor.getString(cursor.getColumnIndexOrThrow("to"))
+                                .orEmpty()
+                            val sequence = cursor.getInt(cursor.getColumnIndexOrThrow("seq"))
+                            val parentInfo = tableByName[parent] ?: continue
+                            val resolvedTarget = targetColumn.ifBlank {
+                                parentInfo.columns.filter { it.primaryKeyOrder > 0 }
+                                    .sortedBy { it.primaryKeyOrder }
+                                    .getOrNull(sequence)?.name.orEmpty()
+                            }
+                            if (childColumn.isNotBlank() && resolvedTarget.isNotBlank()) {
+                                relationships += Relationship(
+                                    childTable = table.name,
+                                    childColumn = childColumn,
+                                    parentTable = parent,
+                                    parentColumn = resolvedTarget,
+                                    inferred = false
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Discover conventional *_id relationships only when the referenced key is
+                // unambiguous and the child lookup column is indexed. No table names are assumed.
+                for (child in tables) {
+                    for (column in child.columns) {
+                        if (column.primaryKeyOrder > 0 || !column.name.endsWith("_id", true)) continue
+                        if (relationships.any { it.childTable == child.name && it.childColumn == column.name }) continue
+                        val expectedParent = column.name.removeSuffix("_id").lowercase(Locale.ROOT)
+                        fun singular(name: String): String {
+                            val normalized = name.lowercase(Locale.ROOT)
+                            return when {
+                                normalized == "people" -> "person"
+                                normalized.endsWith("ies") && normalized.length > 3 -> normalized.dropLast(3) + "y"
+                                normalized.endsWith("s") && normalized.length > 1 -> normalized.dropLast(1)
+                                else -> normalized
+                            }
+                        }
+                        val candidates = tables.mapNotNull { parent ->
+                            if (parent.name == child.name) return@mapNotNull null
+                            val matchingPk = parent.columns.firstOrNull {
+                                it.primaryKeyOrder > 0 && (
+                                    it.name.equals(column.name, true) ||
+                                        (it.name.equals("id", true) &&
+                                            (parent.name.equals(expectedParent, true) ||
+                                                singular(parent.name) == expectedParent ||
+                                                singular(parent.name).startsWith(expectedParent + "_")))
+                                )
+                            }
+                            matchingPk?.let { parent to it }
+                        }
+                        if (candidates.size == 1) {
+                            val (parent, target) = candidates.single()
+                            relationships += Relationship(child.name, column.name, parent.name, target.name, true)
+                        }
+                    }
+                }
+                Schema(tables, relationships.toList())
+            }
+        }
+
+    suspend fun firstPage(
+        source: ExternalSqliteSourceEntity,
+        table: String,
+        passphrase: String? = null
+    ): TablePage = page(source, table, Long.MIN_VALUE, passphrase)
+
+    suspend fun nextPage(
+        source: ExternalSqliteSourceEntity,
+        table: String,
+        afterRowId: Long,
+        passphrase: String? = null
+    ): TablePage = page(source, table, afterRowId, passphrase)
+
+    private suspend fun page(
+        source: ExternalSqliteSourceEntity,
+        table: String,
+        afterRowId: Long,
+        passphrase: String?
+    ): TablePage = withContext(Dispatchers.IO) {
+        withHandle(source, passphrase) { db ->
+            val rowIdColumn = resolveRowIdColumn(db, table)
+                ?: throw IllegalArgumentException("هذا الجدول لا يملك ROWID قابلاً للوصول؛ لا يمكن استخدام Keyset Pagination.")
+            val rowId = quote(rowIdColumn)
+            val sql = "SELECT $rowId AS __daleel_rowid, * FROM ${quote(table)} " +
+                "WHERE $rowId > ? ORDER BY $rowId LIMIT $PAGE_SIZE"
+            val rows = queryRecords(db, sql, arrayOf(afterRowId.toString()), table)
+            TablePage(
+                rows = rows,
+                nextRowId = rows.lastOrNull()?.rowId,
+                hasMore = rows.size == PAGE_SIZE
+            )
+        }
+    }
+
+    suspend fun searchIndexed(
+        source: ExternalSqliteSourceEntity,
+        schema: Schema,
+        query: String,
+        passphrase: String? = null,
+        limit: Int = SEARCH_LIMIT
+    ): List<SearchHit> = withContext(Dispatchers.IO) {
+        val term = query.trim()
+        if (term.isEmpty()) return@withContext emptyList()
+        withHandle(source, passphrase) { db ->
+            val hits = mutableListOf<SearchHit>()
+            val escapedPrefix = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            for (table in schema.tables) {
+                if (!table.hasRowId) continue
+                for (column in table.indexedColumns) {
+                    if (hits.size >= limit) break
+                    val rowIdColumn = table.rowIdColumn ?: continue
+                    val sql = "SELECT ${quote(rowIdColumn)}, ${quote(column)} FROM ${quote(table.name)} " +
+                        "WHERE ${quote(column)} = ? OR ${quote(column)} LIKE ? ESCAPE '\\' LIMIT ?"
+                    runCatching {
+                        db.query(sql, arrayOf(term, escapedPrefix, (limit - hits.size).toString())).use { cursor ->
+                            while (cursor.moveToNext() && hits.size < limit) {
+                                hits += SearchHit(
+                                    table = table.name,
+                                    rowId = cursor.getLong(0),
+                                    column = column,
+                                    value = if (cursor.isNull(1)) null else cursor.getString(1)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            hits
+        }
+    }
+
+    suspend fun details(
+        source: ExternalSqliteSourceEntity,
+        schema: Schema,
+        table: String,
+        rowId: Long,
+        passphrase: String? = null
+    ): RecordDetails = withContext(Dispatchers.IO) {
+        withHandle(source, passphrase) { db ->
+            val selectedTable = schema.tables.firstOrNull { it.name == table }
+                ?: throw IllegalArgumentException("الجدول المحدد غير موجود في مخطط المصدر.")
+            val rowIdColumn = selectedTable.rowIdColumn
+                ?: throw IllegalArgumentException("هذا الجدول لا يملك ROWID قابلاً للوصول.")
+            val row = queryRecords(
+                db,
+                "SELECT ${quote(rowIdColumn)} AS __daleel_rowid, * FROM ${quote(table)} " +
+                    "WHERE ${quote(rowIdColumn)} = ? LIMIT 1",
+                arrayOf(rowId.toString()),
+                table
+            ).firstOrNull() ?: throw IllegalArgumentException("السجل المحدد لم يعد موجوداً في المصدر.")
+            val sections = linkedMapOf<String, MutableList<Record>>()
+            val queue = ArrayDeque<Pair<Record, Int>>()
+            val visited = mutableSetOf<Pair<String, Long>>()
+            queue.addLast(row to 0)
+            visited.add(table to rowId)
+            var relatedCount = 0
+
+            while (queue.isNotEmpty() && relatedCount < MAX_RELATED_RECORDS) {
+                val (current, depth) = queue.removeFirst()
+                if (depth >= MAX_RELATED_DEPTH) continue
+                val fieldMap = current.fields.toMap()
+
+                for (relation in schema.relationships) {
+                    val relatedTable: String
+                    val lookupColumn: String
+                    val lookupValue: String?
+                    val heading: String
+                    when (current.table) {
+                        relation.childTable -> {
+                            relatedTable = relation.parentTable
+                            lookupColumn = relation.parentColumn
+                            lookupValue = fieldMap[relation.childColumn]
+                            heading = "${relation.childTable}.${relation.childColumn} → ${relation.parentTable}.${relation.parentColumn}"
+                        }
+                        relation.parentTable -> {
+                            relatedTable = relation.childTable
+                            lookupColumn = relation.childColumn
+                            lookupValue = fieldMap[relation.parentColumn]
+                            heading = "${relation.parentTable}.${relation.parentColumn} ← ${relation.childTable}.${relation.childColumn}"
+                        }
+                        else -> continue
+                    }
+                    if (lookupValue.isNullOrEmpty()) continue
+                    val relatedInfo = schema.tables.firstOrNull { it.name == relatedTable } ?: continue
+                    // Never fan out through an unindexed relation: that would turn one record
+                    // tap into a full scan of a multi-gigabyte external table.
+                    val relatedRowIdColumn = relatedInfo.rowIdColumn ?: continue
+                    if (lookupColumn !in relatedInfo.indexedColumns) continue
+                    val key = "$heading • ${current.table}#${current.rowId}"
+                    val remaining = (MAX_RELATED_RECORDS - relatedCount).coerceAtLeast(0)
+                    if (remaining == 0) break
+                    val records = queryRecords(
+                        db,
+                        "SELECT ${quote(relatedRowIdColumn)} AS __daleel_rowid, * FROM ${quote(relatedTable)} " +
+                            "WHERE ${quote(lookupColumn)} = ? ORDER BY ${quote(relatedRowIdColumn)} " +
+                            "LIMIT ${minOf(RELATED_LIMIT, remaining)}",
+                        arrayOf(lookupValue),
+                        relatedTable
+                    )
+                    if (records.isEmpty()) continue
+                    sections.getOrPut(key) { mutableListOf() }.addAll(records)
+                    for (record in records) {
+                        if (visited.add(record.table to record.rowId)) {
+                            queue.addLast(record to depth + 1)
+                        }
+                    }
+                    relatedCount += records.size
+                }
+            }
+            val relatedSections = sections.map { (key, records) ->
+                val relationship = schema.relationships.firstOrNull { rel ->
+                    key.contains("${rel.childTable}.${rel.childColumn}") ||
+                        key.contains("${rel.parentTable}.${rel.parentColumn}")
+                } ?: schema.relationships.first()
+                RelatedSection(
+                    title = key,
+                    table = records.firstOrNull()?.table.orEmpty(),
+                    relationship = relationship,
+                    records = records.distinctBy { it.table to it.rowId }
+                )
+            }
+            RecordDetails(row, relatedSections)
+        }
+    }
+
+    private fun queryRecords(
+        db: ReadOnlyHandle,
+        sql: String,
+        arguments: Array<String>?,
+        table: String
+    ): List<Record> = db.query(sql, arguments).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                val fields = mutableListOf<Pair<String, String?>>()
+                for (index in 1 until cursor.columnCount) {
+                    fields += cursor.getColumnName(index) to
+                        if (cursor.isNull(index)) null else cursor.getString(index)
+                }
+                add(Record(table, cursor.getLong(0), fields))
+            }
+        }
+    }
+
+    private fun resolveRowIdColumn(db: ReadOnlyHandle, table: String): String? {
+        val definition = runCatching {
+            db.query(
+                "SELECT COALESCE(sql, '') FROM sqlite_master WHERE type='table' AND name = ? LIMIT 1",
+                arrayOf(table)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "" }
+        }.getOrDefault("")
+        if (definition.contains("WITHOUT ROWID", ignoreCase = true)) return null
+        val columns = mutableSetOf<String>()
+        db.query("PRAGMA table_info(${quote(table)})", null).use { cursor ->
+            while (cursor.moveToNext()) columns += cursor.getString(cursor.getColumnIndexOrThrow("name")).lowercase(Locale.ROOT)
+        }
+        return listOf("rowid", "_rowid_", "oid").firstOrNull { it !in columns }
+    }
+
+    private fun estimateRows(db: ReadOnlyHandle, table: String, rowIdColumn: String?): Long? {
+        if (rowIdColumn != null) {
+            runCatching {
+                db.query("SELECT MAX(${quote(rowIdColumn)}) FROM ${quote(table)}", null).use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) return cursor.getLong(0).coerceAtLeast(0L)
+                    if (cursor.moveToFirst()) return 0L
+                }
+            }
+        }
+        return runCatching {
+            db.query("SELECT stat FROM sqlite_stat1 WHERE tbl = ? LIMIT 1", arrayOf(table)).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0).substringBefore(' ').toLongOrNull() else null
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun <T> withHandle(
+        source: ExternalSqliteSourceEntity,
+        passphrase: String?,
+        block: (ReadOnlyHandle) -> T
+    ): T {
+        val file = File(source.filePath)
+        require(file.isFile && file.canRead()) { "ملف قاعدة البيانات الخارجية غير موجود أو غير قابل للقراءة." }
+        val handle = if (source.encrypted) {
+            require(!passphrase.isNullOrEmpty()) { "أدخل كلمة مرور قاعدة البيانات المشفرة لفتح المستعرض." }
+            System.loadLibrary("sqlcipher")
+            val db = CipherSQLiteDatabase.openDatabase(
+                file.absolutePath,
+                passphrase.toByteArray(Charsets.UTF_8),
+                null,
+                CipherSQLiteDatabase.OPEN_READONLY or CipherSQLiteDatabase.NO_LOCALIZED_COLLATORS,
+                null
+            )
+            db.rawQuery("PRAGMA query_only=ON", null).use { }
+            ReadOnlyHandle({ sql, args -> db.rawQuery(sql, args) }, { db.close() })
+        } else {
+            val db = FrameworkSQLiteDatabase.openDatabase(
+                file.absolutePath,
+                null,
+                FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+            )
+            db.rawQuery("PRAGMA query_only=ON", null).use { }
+            ReadOnlyHandle({ sql, args -> db.rawQuery(sql, args) }, { db.close() })
+        }
+        try {
+            block(handle)
+        } finally {
+            handle.close()
+        }
+    }
+
+    private fun quote(identifier: String): String = "\"" + identifier.replace("\"", "\"\"") + "\""
+
+    companion object {
+        const val PAGE_SIZE = 100
+        const val SEARCH_LIMIT = 100
+        const val RELATED_LIMIT = 100
+        const val MAX_RELATED_RECORDS = 500
+        const val MAX_RELATED_DEPTH = 3
+    }
+}

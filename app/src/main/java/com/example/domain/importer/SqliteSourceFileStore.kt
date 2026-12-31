@@ -3,19 +3,14 @@ package com.example.domain.importer
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
-import com.github.junrar.Archive
-import com.github.junrar.ArchiveOptions
-import com.github.junrar.exception.UnsupportedRarVersionException
-import com.github.junrar.exception.UnsupportedDictionarySizeException
-import com.github.junrar.exception.UnsupportedRarEncryptedException
-import com.github.junrar.exception.WrongPasswordException
-import com.github.junrar.rarfile.FileHeader
+import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.UUID
@@ -237,6 +232,11 @@ class SqliteSourceFileStore(
      * Streams the first .db/.sqlite/.sqlite3 entry from a RAR4 or RAR5 archive.
      * Archive entry names are validated but never used as output paths.
      */
+    suspend fun isRarArchive(uri: Uri): Boolean {
+        val format = detectSourceFormat(uri)
+        return format == SqliteSourceFormat.RAR4 || format == SqliteSourceFormat.RAR5
+    }
+
     suspend fun stageRar(
         uri: Uri,
         onProgress: (extractedBytes: Long) -> Unit = {},
@@ -255,86 +255,74 @@ class SqliteSourceFileStore(
         require(detectedFormat == SqliteSourceFormat.RAR4 || detectedFormat == SqliteSourceFormat.RAR5) {
             "الملف المحدد ليس أرشيف RAR صالحاً وفق توقيع RAR4 أو RAR5."
         }
+        val capabilityMask = NativeRarExtractor.formatCapabilities()
+        require(if (detectedRar5) capabilityMask and 2 != 0 else capabilityMask and 1 != 0) {
+            "محرك فك الضغط الأصلي لا يعلن دعم صيغة RAR المطلوبة."
+        }
 
         val id = UUID.randomUUID().toString()
         val partial = File(directory, "$id.db.part")
         val completed = File(directory, "$id.db")
-        val digest = MessageDigest.getInstance("SHA-256")
         var extracted = 0L
         var nextSpaceCheckBytes = SPACE_CHECK_INTERVAL_BYTES
+        val coroutineContext = currentCoroutineContext()
         try {
-            val input = contentResolver.openInputStream(uri)
+            val input = contentResolver.openFileDescriptor(uri, "r")
                 ?: throw IllegalStateException("تعذر فتح ملف RAR المحدد.")
-            val archiveOptions = ArchiveOptions.builder()
-                .maxDictionarySize(MAX_RAR_DICTIONARY_BYTES)
-                .build()
-            Archive(input, archiveOptions).use { archive ->
-                if (archive.isPasswordProtected()) {
-                    throw IllegalArgumentException(RAR_PASSWORD_MESSAGE)
-                }
-
-                var databaseHeader: FileHeader? = null
-                for (header in archive.getFileHeaders()) {
-                    currentCoroutineContext().ensureActive()
-                    val entryName = header.getFileName()
-                    require(header.getRedirection() == null) {
-                        "يحتوي أرشيف RAR على رابط رمزي أو إعادة توجيه غير مدعومة: " + entryName
-                    }
-                    require(isSafeZipEntryName(entryName)) {
-                        "يحتوي أرشيف RAR على مسار غير آمن: " + entryName
-                    }
-                    if (databaseHeader == null && !header.isDirectory() &&
-                        isArchiveDatabaseName(entryName)
-                    ) {
-                        databaseHeader = header
-                    }
-                }
-
-                val selectedHeader = databaseHeader ?: throw IllegalArgumentException(
-                    "لم يُعثر داخل أرشيف RAR على ملف قاعدة بيانات بامتداد .db أو .sqlite أو .sqlite3."
-                )
-                require(!selectedHeader.isEncrypted()) { RAR_PASSWORD_MESSAGE }
-                require(!selectedHeader.isSplitBefore() && !selectedHeader.isSplitAfter()) {
-                    "أرشيف RAR متعدد الأجزاء؛ اختر مجموعة الأجزاء كاملة أو ملف RAR غير مقسّم."
-                }
-
-                archive.getInputStream(selectedHeader).use { entryInput ->
-                    FileOutputStream(partial).use { output ->
-                        val buffer = ByteArray(COPY_BUFFER_BYTES)
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val count = entryInput.read(buffer)
-                            if (count < 0) break
-                            if (count == 0) continue
-                            output.write(buffer, 0, count)
-                            digest.update(buffer, 0, count)
-                            extracted += count
-                            if (extracted >= nextSpaceCheckBytes) {
+            input.use { sourceDescriptor ->
+                FileOutputStream(partial).use { output ->
+                    // Duplicate the output descriptor so JNI never owns or closes the Kotlin stream.
+                    ParcelFileDescriptor.dup(output.fd).use { outputDescriptor ->
+                        extracted = NativeRarExtractor.extract(
+                            sourceDescriptor.fd,
+                            outputDescriptor.fd
+                        ) { extractedBytes ->
+                            coroutineContext.ensureActive()
+                            require(extractedBytes >= extracted) {
+                                "أبلغ محرك فك الضغط عن تقدّم غير متزايد."
+                            }
+                            extracted = extractedBytes
+                            if (extractedBytes >= nextSpaceCheckBytes) {
                                 if (availableBytes(context, directory) < MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
                                     throw IllegalStateException(
                                         "نفدت مساحة التخزين الآمنة أثناء استخراج RAR؛ أُوقف الاستخراج وحُذفت النسخة الجزئية."
                                     )
                                 }
-                                nextSpaceCheckBytes = nextStorageCheck(extracted)
+                                nextSpaceCheckBytes = nextStorageCheck(extractedBytes)
                             }
-                            onProgress(extracted)
+                            onProgress(extractedBytes)
                         }
-                        output.fd.sync()
                     }
+                    output.fd.sync()
                 }
             }
 
             require(extracted >= MIN_SQLITE_FILE_BYTES) {
                 "ملف قاعدة البيانات داخل أرشيف RAR أقصر من أن يكون صالحاً."
             }
-            // SQLCipher has an opaque header; the existing SQLCipher inspection path authenticates
-            // it with the supplied database passphrase after this byte-preserving extraction.
+            check(partial.isFile && partial.length() == extracted) {
+                "حجم قاعدة البيانات المستخرجة من RAR لا يطابق عدد البايتات."
+            }
             if (isPlaintextSqlite(partial)) {
                 require(partial.length() >= SQLITE_HEADER_BYTES) {
                     "ترويسة SQLite في الملف المستخرج من RAR غير مكتملة."
                 }
             }
-            currentCoroutineContext().ensureActive()
+
+            // Hash the completed output in bounded 1 MiB reads. No archive or DB-sized
+            // byte array is created, and the original SAF document remains read-only.
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(partial).use { hashInput ->
+                val buffer = ByteArray(COPY_BUFFER_BYTES)
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val count = hashInput.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    digest.update(buffer, 0, count)
+                }
+            }
+            coroutineContext.ensureActive()
             check(partial.renameTo(completed)) {
                 "تعذر تثبيت قاعدة البيانات المستخرجة من RAR في التخزين الداخلي."
             }
@@ -348,25 +336,12 @@ class SqliteSourceFileStore(
             completed.delete()
             when (error) {
                 is CancellationException -> throw error
+                is OutOfMemoryError -> throw IllegalStateException(
+                    "تعذر إكمال استخراج RAR بسبب نفاد ذاكرة النظام؛ لم تُعتمد قاعدة بيانات جزئية.",
+                    error
+                )
                 is IllegalArgumentException -> throw error
-                is IllegalStateException -> {
-                    if (error.message.orEmpty().contains("مساحة التخزين") ||
-                        error.message == "تعذر فتح ملف RAR المحدد."
-                    ) throw error
-                    throw IllegalArgumentException(rarReadErrorMessage(detectedRar5), error)
-                }
-                is UnsupportedDictionarySizeException -> throw IllegalArgumentException(
-                    "يتطلب هذا الأرشيف ذاكرة فك ضغط تتجاوز الحد الآمن البالغ 256 MiB على الجهاز؛ أُلغيت العملية دون اعتماد الملف.",
-                    error
-                )
-                is UnsupportedRarVersionException -> throw IllegalArgumentException(
-                    "إصدار RAR5 غير مدعوم من مكتبة فك الضغط الحالية؛ حدّث التطبيق أو فك الأرشيف خارجياً.",
-                    error
-                )
-                is WrongPasswordException, is UnsupportedRarEncryptedException -> throw IllegalArgumentException(
-                    RAR_PASSWORD_MESSAGE,
-                    error
-                )
+                is IllegalStateException -> throw error
                 else -> throw IllegalArgumentException(rarReadErrorMessage(detectedRar5), error)
             }
         }
@@ -468,7 +443,6 @@ class SqliteSourceFileStore(
         }
 
         private const val SOURCE_DIRECTORY = "sqlite-sources"
-        private const val MAX_RAR_DICTIONARY_BYTES = 256L * 1024L * 1024L
         private const val RAR_PASSWORD_MESSAGE =
             "أرشيف RAR محمي بكلمة مرور. فك حماية الأرشيف ثم أعد اختياره؛ لا تُستخدم كلمة مرور SQLCipher لفك ضغط RAR."
         private val RAR4_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00)

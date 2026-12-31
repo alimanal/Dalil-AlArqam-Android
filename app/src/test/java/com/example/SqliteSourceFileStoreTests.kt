@@ -5,11 +5,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import com.example.domain.importer.SqliteSourceFileStore
 import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.NativeRarExtractor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -203,6 +205,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageDetectsRar4ByMagicBytesWithArbitraryExtensionAndVerifiesSha256() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar4-stage-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -239,6 +242,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageRejectsRarWithoutDatabaseAndCleansPartialFiles() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar-empty-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -257,6 +261,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageRejectsRarTraversalEntryWithoutCreatingOutsideFiles() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar-traversal-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -275,6 +280,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageRejectsPasswordProtectedRarWithArabicMessage() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar-protected-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -297,6 +303,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun validRar5IsParsedInsteadOfBeingMisclassifiedAsUnsupported() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar5-supported-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()

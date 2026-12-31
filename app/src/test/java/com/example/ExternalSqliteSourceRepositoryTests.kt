@@ -6,6 +6,7 @@ import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteDbImporter
 import com.example.domain.importer.SqliteSourceFileStore
+import com.example.domain.importer.NativeRarExtractor
 import com.example.domain.importer.mapWithConcurrencyLimit
 import android.content.Context
 import android.net.Uri
@@ -25,6 +26,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import com.example.domain.normalization.PhoneNormalizer
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -416,6 +418,7 @@ class ExternalSqliteSourceRepositoryTests {
 
     @Test
     fun registersEightRarExternalSqliteSourcesWithAtMostFourConcurrentWorkers() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val context = ApplicationProvider.getApplicationContext<Context>()
         val fixtureDirectory = File(context.cacheDir, "rar-source-fixtures").apply { mkdirs() }
         val sourceFiles = (1..8).map { index ->
