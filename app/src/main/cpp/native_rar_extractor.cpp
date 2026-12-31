@@ -8,6 +8,7 @@
  * full text of this paragraph, starting from "UnRAR source code"
  * words, is included in license, or in documentation if license
  * is not available, and in source code comments of resulting package.
+ */
 #include <jni.h>
 #include "rar.hpp"
 #include "dll.hpp"
