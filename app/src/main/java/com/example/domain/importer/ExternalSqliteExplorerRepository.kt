@@ -455,7 +455,7 @@ object ExternalSqliteExplorerRepository {
             db.rawQuery("PRAGMA query_only=ON", null).use { }
             ReadOnlyHandle({ sql, args -> db.rawQuery(sql, args) }, { db.close() })
         }
-        try {
+        return try {
             block(handle)
         } finally {
             handle.close()
