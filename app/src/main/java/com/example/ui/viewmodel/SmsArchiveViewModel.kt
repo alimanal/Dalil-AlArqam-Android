@@ -2242,10 +2242,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             // counted as part of Preview, never as a second SAF precheck pass.
             previewStartedNanos = System.nanoTime()
 
-            if (peekInspection?.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH) {
+            if (peekInspection.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH) {
                 throw SmsArchiveTemplateRejectedException(
                     name,
-                    requireNotNull(peekInspection).diagnosticSummary()
+                    peekInspection.diagnosticSummary()
                 )
             }
 
@@ -2323,9 +2323,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
             if (sampleData == null) {
-                val detail = previewFallbackDiagnostic
-                    ?: peekInspection.diagnosticSummary()
-                    ?: "لم تُنتج المعاينة المحلية أي ورقة قابلة للتعيين."
+                val detail = previewFallbackDiagnostic ?: peekInspection.diagnosticSummary()
                 throw SmsArchiveTemplateRejectedException(name, detail)
             }
 
@@ -2349,7 +2347,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             val auto = detected.mapping ?: throw SmsArchiveTemplateRejectedException(
                 name,
                 "لم ينتج صف الترويسة في الورقة " + sheetName + " تعيين أعمدة صالحاً. " +
-                    (peekInspection.diagnosticSummary() ?: "")
+                    peekInspection.diagnosticSummary()
             )
             val drafts = listOf(
                 SmsSheetMappingDraft(

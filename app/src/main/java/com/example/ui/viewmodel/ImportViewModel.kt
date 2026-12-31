@@ -1686,7 +1686,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     errorMessage = error.message ?: error.javaClass.simpleName
                 } finally {
                     if (!ownershipTransferred) {
-                        stagedFile?.let { runCatching { sqliteSourceFileStore.delete(it) } }
+                        stagedFile?.let { staged ->
+                            try {
+                                sqliteSourceFileStore.delete(staged)
+                            } catch (_: Exception) {
+                                // Keep the original registration error; stale staging cleanup is best-effort.
+                            }
+                        }
                     }
                 }
 
@@ -1743,7 +1749,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             // Statistics can scan millions of rows; keep this work off the registration path.
             viewModelScope.launch(Dispatchers.IO) {
                 registeredIds.forEach { sourceId ->
-                    runCatching { app.container.externalSqliteSources.refreshSourceStatistics(sourceId) }
+                    try {
+                        app.container.externalSqliteSources.refreshSourceStatistics(sourceId)
+                    } catch (_: Exception) {
+                        // Statistics are read-only and can be refreshed on the next source visit.
+                    }
                 }
             }
         }
@@ -1995,8 +2005,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 // Native index-state verification and aggregate statistics must not block the
                 // registration UI. Statistics are read-only and may scan a very large source.
                 viewModelScope.launch(Dispatchers.IO) {
-                    runCatching { app.container.externalSqliteSources.prepareSource(registration.source.id) }
-                    runCatching { app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id) }
+                    try {
+                        app.container.externalSqliteSources.prepareSource(registration.source.id)
+                    } catch (_: Exception) {
+                        // Preparation failures remain visible through the source's persisted state.
+                    }
+                    try {
+                        app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id)
+                    } catch (_: Exception) {
+                        // Statistics can be refreshed independently when the source is opened again.
+                    }
                 }
             } catch (error: Exception) {
                 _dbState.value = _dbState.value.copy(
@@ -2184,11 +2202,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         // SAF's persistable grant lets WorkManager reopen the original document after process death.
-        runCatching {
+        try {
             app.contentResolver.takePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
+        } catch (_: SecurityException) {
+            // Some providers grant only transient access; the immediate worker can still use the URI.
         }
         val request = OneTimeWorkRequestBuilder<RarExtractionWorker>()
             .setInputData(

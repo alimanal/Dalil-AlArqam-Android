@@ -279,7 +279,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                                 Button(onClick = {
                                     runTask {
                                         val next = ExternalSqliteExplorerRepository.nextPage(
-                                            source, selectedTable!!, currentPage.nextRowId!!,
+                                            source, selectedTable!!, currentPage.nextRowId,
                                             passphrase.takeIf { source.encrypted }
                                         )
                                         page = currentPage.copy(

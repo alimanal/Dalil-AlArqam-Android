@@ -266,7 +266,7 @@ object ExternalSqliteExplorerRepository {
                     val rowIdColumn = table.rowIdColumn ?: continue
                     val sql = "SELECT ${quote(rowIdColumn)}, ${quote(column)} FROM ${quote(table.name)} " +
                         "WHERE ${quote(column)} = ? OR ${quote(column)} LIKE ? ESCAPE '\\' LIMIT ?"
-                    runCatching {
+                    try {
                         db.query(sql, arrayOf(term, escapedPrefix, (limit - hits.size).toString())).use { cursor ->
                             while (cursor.moveToNext() && hits.size < limit) {
                                 hits += SearchHit(
@@ -277,6 +277,9 @@ object ExternalSqliteExplorerRepository {
                                 )
                             }
                         }
+                    } catch (_: Exception) {
+                        // Some SQLite-compatible sources reject individual index expressions.
+                        // Skip that index and continue searching the remaining indexed columns.
                     }
                 }
             }
@@ -413,11 +416,13 @@ object ExternalSqliteExplorerRepository {
 
     private fun estimateRows(db: ReadOnlyHandle, table: String, rowIdColumn: String?): Long? {
         if (rowIdColumn != null) {
-            runCatching {
+            try {
                 db.query("SELECT MAX(${quote(rowIdColumn)}) FROM ${quote(table)}", null).use { cursor ->
                     if (cursor.moveToFirst() && !cursor.isNull(0)) return cursor.getLong(0).coerceAtLeast(0L)
                     if (cursor.moveToFirst()) return 0L
                 }
+            } catch (_: Exception) {
+                // Fall back to sqlite_stat1 when the source does not support the rowid estimate.
             }
         }
         return runCatching {

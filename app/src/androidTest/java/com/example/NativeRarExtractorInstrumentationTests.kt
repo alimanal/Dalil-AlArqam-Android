@@ -12,8 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import android.os.ParcelFileDescriptor
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import kotlinx.coroutines.runBlocking
@@ -117,21 +116,25 @@ class NativeRarExtractorInstrumentationTests {
                 expected[offset + 3] = ((value ushr 24) and 0xff).toByte()
             }
 
-            FileInputStream(archiveFile).use { input ->
-                FileOutputStream(outputFile).use { output ->
-                    val result = NativeRarExtractor.extractFirstFileForTest(
-                        input.fd,
-                        output.fd
-                    )
-                    output.fd.sync()
-                    assertEquals(expected.size.toLong(), result.sizeBytes)
-                    assertEquals(
-                        "588870a2dade35c2650fbb7898c9a9c7f21fce7c281198604e8d0c9737f2c375",
-                        result.sha256
-                    )
-                    assertTrue(expected.contentEquals(outputFile.readBytes()))
+            val result = ParcelFileDescriptor.open(
+                archiveFile,
+                ParcelFileDescriptor.MODE_READ_ONLY
+            ).use { input ->
+                ParcelFileDescriptor.open(
+                    outputFile,
+                    ParcelFileDescriptor.MODE_READ_WRITE or
+                        ParcelFileDescriptor.MODE_CREATE or
+                        ParcelFileDescriptor.MODE_TRUNCATE
+                ).use { output ->
+                    NativeRarExtractor.extractFirstFileForTest(input.fd, output.fd)
                 }
             }
+            assertEquals(expected.size.toLong(), result.sizeBytes)
+            assertEquals(
+                "588870a2dade35c2650fbb7898c9a9c7f21fce7c281198604e8d0c9737f2c375",
+                result.sha256
+            )
+            assertTrue(expected.contentEquals(outputFile.readBytes()))
             assertEquals(64, NativeRarExtractor.archiveSizeWidthBits())
             assertTrue("RAR5 support must be provided by official UnRAR.", NativeRarExtractor.formatCapabilities() and 2 != 0)
         } finally {
