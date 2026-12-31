@@ -9,7 +9,9 @@ object NativeZipExtractor {
     data class ExtractionResult(val sizeBytes: Long, val sha256: String)
     private val libraryLoaded = runCatching { System.loadLibrary("rar_native"); true }.getOrDefault(false)
 
-    fun ensureAvailable() { check(libraryLoaded) { "محرك ZIP الأصلي غير متاح على هذه البنية." } }
+    fun isNativeAvailable(): Boolean = libraryLoaded
+
+    fun ensureAvailable() { check(isNativeAvailable()) { "محرك ZIP الأصلي غير متاح على هذه البنية." } }
     fun archiveSizeWidthBits(): Int { ensureAvailable(); return nativeArchiveSizeWidthBits() }
     fun databaseCompressionMethod(inputFd: Int): Int {
         ensureAvailable()

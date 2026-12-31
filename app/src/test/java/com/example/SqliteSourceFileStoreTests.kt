@@ -6,6 +6,7 @@ import android.util.Base64
 import com.example.domain.importer.SqliteSourceFileStore
 import com.example.domain.importer.SqliteDbImporter
 import com.example.domain.importer.NativeRarExtractor
+import com.example.domain.importer.NativeZipExtractor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -117,6 +118,8 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageZipExtractsSingleDatabaseWithoutWritingArchivePaths() = runBlocking {
+        // Android native ZIP execution is covered by NativeRarExtractorInstrumentationTests.
+        assumeTrue("Native ZIP JNI is unavailable in the host Robolectric runtime", NativeZipExtractor.isNativeAvailable())
         val root = createTempDirectory("sqlite-zip-stage-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -144,6 +147,8 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageZipRejectsArchiveWithoutDatabaseAndCleansPartialFiles() = runBlocking {
+        // Android native ZIP execution is covered by NativeRarExtractorInstrumentationTests.
+        assumeTrue("Native ZIP JNI is unavailable in the host Robolectric runtime", NativeZipExtractor.isNativeAvailable())
         val root = createTempDirectory("sqlite-zip-empty-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -164,6 +169,8 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageZipRejectsMultipleDatabaseEntriesAndCleansPartialFiles() = runBlocking {
+        // Android native ZIP execution is covered by NativeRarExtractorInstrumentationTests.
+        assumeTrue("Native ZIP JNI is unavailable in the host Robolectric runtime", NativeZipExtractor.isNativeAvailable())
         val root = createTempDirectory("sqlite-zip-multiple-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -185,6 +192,8 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageZipRejectsTraversalEntryAndCleansPartialFiles() = runBlocking {
+        // Android native ZIP execution is covered by NativeRarExtractorInstrumentationTests.
+        assumeTrue("Native ZIP JNI is unavailable in the host Robolectric runtime", NativeZipExtractor.isNativeAvailable())
         val root = createTempDirectory("sqlite-zip-traversal-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
