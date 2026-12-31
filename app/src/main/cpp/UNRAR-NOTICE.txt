@@ -8,10 +8,17 @@ d4221a218c58be33154e0aba4249b6f5eb022e9f72fa7ba3d61906f63be8c970
 
 The exact RARLAB source files are vendored in this directory. The upstream
 release archive SHA-256 below is recorded in unrar/upstream.json together
-with the upstream per-file hashes. The only integration patch is in
-unrar/dll.cpp: it enables UnRAR's test-mode sink while retaining
-UCM_PROCESSDATA callbacks, so decompressed data streams directly to the
-app-owned output descriptor. The RAR decoder itself remains upstream source.
+with the upstream per-file hashes. The vendored UnRAR sources contain two
+small integration patches:
+
+- unrar/dll.cpp enables UnRAR's test-mode sink while retaining
+  UCM_PROCESSDATA callbacks, so decompressed data streams directly to the
+  app-owned output descriptor.
+- unrar/ulinks.cpp skips lutimes() on Android because Android Bionic does not
+  expose that function. The importer rejects link entries before extraction,
+  so updating link timestamps is not needed on Android.
+
+The RAR decoder itself remains upstream source.
 
  ******    *****   ******   UnRAR - free utility for RAR archives
  **   **  **   **  **   **  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
