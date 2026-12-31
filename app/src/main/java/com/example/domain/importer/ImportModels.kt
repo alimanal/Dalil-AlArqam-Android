@@ -90,7 +90,9 @@ data class SqliteTableInfo(
     val suggestedNameCol: String? = null,
     val suggestedPhoneCols: List<String> = emptyList(),
     /** False for views and WITHOUT ROWID tables; used for deterministic resume ordering. */
-    val supportsRowId: Boolean = true
+    val supportsRowId: Boolean = true,
+    /** Fast non-exact estimate from MAX(rowid) or sqlite_stat1; -1 when unavailable. */
+    val estimatedRowCount: Long = -1L
 )
 
 enum class SqliteJoinMode(val arabicLabel: String) {
