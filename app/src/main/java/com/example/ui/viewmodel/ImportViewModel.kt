@@ -2045,7 +2045,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         previewSummary = summary,
                         preparedEntries = emptyList(),
                         reimportDiff = null,
-                        infoMessage = "اكتملت المعاينة المتدرجة. لم تُنشأ قائمة ضخمة في الذاكرة؛ عدد التكرارات التفصيلي غير محسوب لهذا الحجم، وأي استيراد سابق سيبقى محفوظاً كمصدر مستقل."
+                        infoMessage = buildString {
+                            append("اكتملت معاينة عينة أول 200 صف فقط دون مسح الجدول كاملاً.")
+                            if (summary.sourceRowsCount >= 0L) {
+                                append(" إجمالي الصفوف التقديري: ${summary.sourceRowsCount}.")
+                            }
+                            append(" النسب والعدادات المعروضة تخص العينة فقط.")
+                        }
                     )
                 } else {
                     val candidates = SqliteDbImporter.extractCandidates(
