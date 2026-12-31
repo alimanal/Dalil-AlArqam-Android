@@ -376,10 +376,6 @@ class ImportEngine(
      * Imports a multi-gigabyte SQLite file as a single rollback-safe Room transaction while
      * reading and inserting only bounded batches. The source database is opened read-only.
      */
-    private companion object {
-        const val SQLITE_EXTERNAL_PREVIEW_SOURCE_ROWS = 200
-    }
-
     private data class SqliteImportCheckpoint(
         val scannedRows: Long,
         val sourceCursorKey: Long?,
@@ -1118,6 +1114,7 @@ class ImportEngine(
 
     companion object {
         private const val DUPLICATE_LOOKUP_BATCH_SIZE = 250
+        private const val SQLITE_EXTERNAL_PREVIEW_SOURCE_ROWS = 200
 
         internal const val SQLITE_IMPORT_BATCH_SIZE = 1_000
         private const val MIN_ESTIMATED_IMPORT_BYTES_PER_ENTRY = 768L
