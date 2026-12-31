@@ -36,7 +36,11 @@ static bool UnixSymlink(CommandData *Cmd,const std::string &Target,const std::ws
   tv[0].tv_usec=long(fta->GetUnixNS()%1000000000/1000);
   tv[1].tv_sec=ftm->GetUnix();
   tv[1].tv_usec=long(ftm->GetUnixNS()%1000000000/1000);
+#if !defined(__ANDROID__)
   lutimes(LinkNameA.c_str(),tv);
+#endif
+  // Android Bionic does not expose lutimes(); the importer rejects link
+  // entries before extraction, so no Android link timestamp update is needed.
 #endif
 #endif
 
