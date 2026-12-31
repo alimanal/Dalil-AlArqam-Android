@@ -323,7 +323,12 @@ class ImportEngine(
         var invalidCount = 0
         var nameOnlyCount = 0
         val samples = ArrayList<ParsedContactCandidate>(15)
-        var sourceRowsCount = 0L
+        val sourceRowsCount = SqliteDbImporter.estimateSourceRows(
+            file = file,
+            tables = tables,
+            config = config,
+            passphrase = passphrase
+        )
 
         SqliteDbImporter.forEachCandidateBatch(
             file = file,
@@ -331,7 +336,7 @@ class ImportEngine(
             config = config,
             passphrase = passphrase,
             batchSize = 500,
-            onRowsScanned = { rows -> sourceRowsCount = rows }
+            maxSourceRows = SQLITE_EXTERNAL_PREVIEW_SOURCE_ROWS
         ) { batch ->
             requireImportPermission()
             for (candidate in batch) {
@@ -371,6 +376,10 @@ class ImportEngine(
      * Imports a multi-gigabyte SQLite file as a single rollback-safe Room transaction while
      * reading and inserting only bounded batches. The source database is opened read-only.
      */
+    private companion object {
+        const val SQLITE_EXTERNAL_PREVIEW_SOURCE_ROWS = 200
+    }
+
     private data class SqliteImportCheckpoint(
         val scannedRows: Long,
         val sourceCursorKey: Long?,
