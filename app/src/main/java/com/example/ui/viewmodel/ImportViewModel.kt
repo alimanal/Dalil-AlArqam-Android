@@ -1681,6 +1681,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val registeredId = registration.source.id
                     sourceId = registeredId
                     app.container.externalSqliteSources.saveMappingConfig(registeredId, config)
+                    // Validate both name and phone index readiness while this source still
+                    // occupies one of the four bounded preparation workers.
+                    app.container.externalSqliteSources.prepareSource(registeredId)
                     registrationElapsedMs = android.os.SystemClock.elapsedRealtime() - registrationStartedAt
                 } catch (error: Exception) {
                     errorMessage = error.message ?: error.javaClass.simpleName
@@ -1743,7 +1746,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             // Statistics can scan millions of rows; keep this work off the registration path.
             viewModelScope.launch(Dispatchers.IO) {
                 registeredIds.forEach { sourceId ->
-                    runCatching { app.container.externalSqliteSources.prepareSource(sourceId) }
                     runCatching { app.container.externalSqliteSources.refreshSourceStatistics(sourceId) }
                 }
             }
