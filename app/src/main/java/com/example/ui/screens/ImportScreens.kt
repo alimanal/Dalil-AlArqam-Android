@@ -964,8 +964,12 @@ fun ImportDatabaseScreen(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(table.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                if (table.rowCount >= 0) "${table.rowCount} صف"
-                                else "عدد الصفوف سيُقرأ أثناء الاستيراد لتسريع الفحص",
+                                when {
+                                    table.estimatedRowCount >= 0L ->
+                                        "حوالي ${table.estimatedRowCount} صف (تقدير سريع من فهرس SQLite)"
+                                    table.rowCount >= 0 -> "${table.rowCount} صف"
+                                    else -> "تعذر تقدير عدد الصفوف دون مسح كامل؛ تم تخطي المسح"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
