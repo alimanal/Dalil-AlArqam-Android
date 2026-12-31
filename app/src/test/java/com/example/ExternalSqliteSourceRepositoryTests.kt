@@ -3,6 +3,8 @@ package com.example
 import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteJoinMode
+import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.mapWithConcurrencyLimit
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
@@ -11,6 +13,8 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ExternalSqliteMappingEntity
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicInteger
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
@@ -325,6 +329,75 @@ class ExternalSqliteSourceRepositoryTests {
             sourceFile.delete()
         }
     }
+    @Test
+    fun registersEightExternalSqliteSourcesWithAtMostFourConcurrentWorkers() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceDirectory = File(context.cacheDir, "sqlite-sources").apply {
+            mkdirs()
+            listFiles().orEmpty().forEach { it.deleteRecursively() }
+        }
+        val sourceFiles = (1..8).map { index ->
+            File(sourceDirectory, "parallel-$index.db").also { file ->
+                SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                    db.execSQL("CREATE TABLE contacts(name TEXT NOT NULL, phone TEXT NOT NULL)")
+                    db.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
+                    db.execSQL(
+                        "INSERT INTO contacts(name, phone) VALUES(?, ?)",
+                        arrayOf("Name-$index", "77700000$index")
+                    )
+                }
+            }
+        }
+        val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val repository = ExternalSqliteSourceRepository(
+                context.contentResolver,
+                room,
+                context,
+                File(context.cacheDir, "parallel-source-registry").apply { mkdirs() }
+            )
+            val activeWorkers = AtomicInteger(0)
+            val peakWorkers = AtomicInteger(0)
+
+            val registrations = sourceFiles.mapWithConcurrencyLimit(maxConcurrency = 4) { source ->
+                val active = activeWorkers.incrementAndGet()
+                peakWorkers.updateAndGet { previous -> maxOf(previous, active) }
+                try {
+                    // Hold the reader slot briefly so all four independent database preparations
+                    // overlap deterministically in Robolectric.
+                    delay(40)
+                    val tables = SqliteDbImporter.inspectDatabase(source)
+                    val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
+                    require(mapping.phoneColumns.isNotEmpty())
+                    val registration = repository.registerStagedFile(
+                        stagedFile = source,
+                        contentHash = sha256(source),
+                        sizeBytes = source.length(),
+                        displayName = source.name,
+                        tableName = mapping.namesTable,
+                        nameColumn = mapping.nameColumn,
+                        phoneColumn = mapping.phoneColumns.first(),
+                        phoneColumns = mapping.phoneColumns
+                    )
+                    repository.saveMappingConfig(registration.source.id, mapping)
+                    registration
+                } finally {
+                    activeWorkers.decrementAndGet()
+                }
+            }
+
+            assertEquals(8, registrations.size)
+            assertEquals(8, registrations.map { it.source.id }.distinct().size)
+            assertEquals(4, peakWorkers.get())
+            assertEquals(0, activeWorkers.get())
+        } finally {
+            room.close()
+            sourceDirectory.deleteRecursively()
+        }
+    }
+
     @Test
     fun integerPrimaryKeyPhoneColumnIsRecognizedAsNativeLookupIndex() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
