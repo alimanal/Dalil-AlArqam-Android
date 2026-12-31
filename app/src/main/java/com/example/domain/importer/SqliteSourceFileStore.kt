@@ -160,14 +160,6 @@ class SqliteSourceFileStore(
             val input = contentResolver.openFileDescriptor(uri, "r")
                 ?: throw IllegalStateException("تعذر فتح ملف ZIP المحدد.")
             input.use { source ->
-                // Read ZIP central directory values as 64-bit from the actual archive bytes.
-                val method = try {
-                    NativeZipExtractor.databaseCompressionMethod(source.fd)
-                } catch (_: Exception) {
-                    // A strict EOCD/ZIP64 diagnostic must not stop libarchive from
-                    // reading a conventional ZIP archive.
-                    null
-                }
                 FileOutputStream(partial).use { output ->
                     var reportedProgressBytes = 0L
                     val progress = NativeZipExtractor.ProgressListener { bytes ->
@@ -190,11 +182,13 @@ class SqliteSourceFileStore(
                         streamedSha256 = ""
                     }
                     var usedNativeFallback = false
+                    // libarchive always gets the first attempt. A native ZIP directory
+                    // diagnostic is never allowed to block ordinary ZIP compatibility.
                     val libarchiveResult = try {
                         extractZipWithLibarchive(source.fd, output, progress)
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
-                        val fallbackMethod = method ?: try {
+                        val fallbackMethod = try {
                             NativeZipExtractor.databaseCompressionMethod(source.fd)
                         } catch (_: Exception) {
                             null
@@ -212,13 +206,21 @@ class SqliteSourceFileStore(
                     }
                     val result = if (
                         !usedNativeFallback &&
-                        method == NativeZipExtractor.DEFLATE64_METHOD &&
                         libarchiveResult.sizeBytes < MIN_SQLITE_FILE_BYTES
                     ) {
-                        resetPartialOutput()
-                        usedNativeFallback = true
-                        ParcelFileDescriptor.dup(output.fd).use { target ->
-                            NativeZipExtractor.extractDatabaseDeflate64(source.fd, target.fd, progress)
+                        val fallbackMethod = try {
+                            NativeZipExtractor.databaseCompressionMethod(source.fd)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (fallbackMethod == NativeZipExtractor.DEFLATE64_METHOD) {
+                            resetPartialOutput()
+                            usedNativeFallback = true
+                            ParcelFileDescriptor.dup(output.fd).use { target ->
+                                NativeZipExtractor.extractDatabaseDeflate64(source.fd, target.fd, progress)
+                            }
+                        } else {
+                            libarchiveResult
                         }
                     } else {
                         libarchiveResult
@@ -293,17 +295,12 @@ class SqliteSourceFileStore(
                         ?: throw IllegalStateException("تعذر فتح أرشيف ZIP لمعاينة المخطط.")
                     input.use { source ->
                         FileOutputStream(partial).use { output ->
-                            val method = try {
-                                NativeZipExtractor.databaseCompressionMethod(source.fd)
-                            } catch (_: Exception) {
-                                null
-                            }
                             var usedNativeFallback = false
                             val libarchiveResult = try {
                                 extractZipPrefixWithLibarchive(source.fd, output, maxPrefixBytes)
                             } catch (error: Exception) {
                                 if (error is CancellationException) throw error
-                                val fallbackMethod = method ?: try {
+                                val fallbackMethod = try {
                                     NativeZipExtractor.databaseCompressionMethod(source.fd)
                                 } catch (_: Exception) {
                                     null
@@ -324,15 +321,23 @@ class SqliteSourceFileStore(
                             }
                             val result = if (
                                 !usedNativeFallback &&
-                                method == NativeZipExtractor.DEFLATE64_METHOD &&
                                 libarchiveResult.sizeBytes < minOf(maxPrefixBytes, SQLITE_HEADER_BYTES)
                             ) {
-                                output.channel.truncate(0L)
-                                output.channel.position(0L)
-                                ParcelFileDescriptor.dup(output.fd).use { target ->
-                                    NativeZipExtractor.extractDatabaseDeflate64Prefix(
-                                        source.fd, target.fd, maxPrefixBytes
-                                    )
+                                val fallbackMethod = try {
+                                    NativeZipExtractor.databaseCompressionMethod(source.fd)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                if (fallbackMethod == NativeZipExtractor.DEFLATE64_METHOD) {
+                                    output.channel.truncate(0L)
+                                    output.channel.position(0L)
+                                    ParcelFileDescriptor.dup(output.fd).use { target ->
+                                        NativeZipExtractor.extractDatabaseDeflate64Prefix(
+                                            source.fd, target.fd, maxPrefixBytes
+                                        )
+                                    }
+                                } else {
+                                    libarchiveResult
                                 }
                             } else {
                                 libarchiveResult
