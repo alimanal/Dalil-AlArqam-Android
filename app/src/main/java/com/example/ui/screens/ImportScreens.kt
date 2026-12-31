@@ -721,7 +721,9 @@ fun ImportDatabaseScreen(
     onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
     onCancelImport: () -> Unit,
     onReset: () -> Unit,
-    externalOnly: Boolean = false
+    externalOnly: Boolean = false,
+    onPickDatabases: (List<Uri>) -> Unit = {},
+    onPickDatabaseFolder: (Uri) -> Unit = {}
 ) {
     // Keep Compose state declarations before callbacks that capture them.
     var dbPassphrase by remember { mutableStateOf("") }
@@ -734,10 +736,27 @@ fun ImportDatabaseScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            // A consent decision applies only to the currently selected database.
             rememberExternalPassphrase = false
             dbPassphrase = ""
             onPickDatabase(uri)
+        }
+    }
+    val multiplePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            rememberExternalPassphrase = false
+            dbPassphrase = ""
+            onPickDatabases(uris)
+        }
+    }
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            rememberExternalPassphrase = false
+            dbPassphrase = ""
+            onPickDatabaseFolder(uri)
         }
     }
 
@@ -819,6 +838,24 @@ fun ImportDatabaseScreen(
                             }
                         }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { multiplePickerLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier.weight(1f).testTag("pick_sqlite_multiple_button")
+                        ) {
+                            Icon(Icons.Filled.UploadFile, contentDescription = null)
+                            Spacer(Modifier.size(4.dp))
+                            Text("قواعد متعددة")
+                        }
+                        OutlinedButton(
+                            onClick = { folderPickerLauncher.launch(null) },
+                            modifier = Modifier.weight(1f).testTag("pick_sqlite_folder_button")
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.size(4.dp))
+                            Text("مجلد قواعد")
+                        }
+                    }
                 }
             }
         }
@@ -840,6 +877,27 @@ fun ImportDatabaseScreen(
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                     Text(info, modifier = Modifier.padding(14.dp))
                 }
+            }
+        }
+
+        if (state.copyElapsedMs > 0L || state.inspectionElapsedMs > 0L || state.registrationElapsedMs > 0L) {
+            item {
+                Text(
+                    "الأزمنة: النسخ ${state.copyElapsedMs} ms • فحص السكيمة ${state.inspectionElapsedMs} ms • التسجيل ${state.registrationElapsedMs} ms",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("sqlite_registration_timing")
+                )
+            }
+        }
+        if (state.batchSourceTotal > 0) {
+            item {
+                Text(
+                    "المصادر: ${state.batchSourceCompleted}/${state.batchSourceTotal} • المسجلة ${state.batchSourceRegistered} • المتعذرة ${state.batchSourceFailures.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("sqlite_batch_registration_progress")
+                )
             }
         }
 
