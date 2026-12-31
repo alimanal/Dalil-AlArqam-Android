@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ForegroundInfo
@@ -27,7 +28,7 @@ class RarExtractionWorker(
     override suspend fun doWork(): Result {
         val uriText = inputData.getString(KEY_URI)
             ?: return Result.failure(errorData("رابط ملف RAR غير موجود."))
-        val uri = Uri.parse(uriText)
+        val uri = uriText.toUri()
         val expectedSize = inputData.getLong(KEY_EXPECTED_SIZE, -1L)
         ensureNotificationChannel()
         setForeground(foregroundInfo("بدء استخراج قاعدة البيانات من RAR", 0L, 0L))
@@ -98,11 +99,17 @@ class RarExtractionWorker(
                 total <= 0L
             )
             .build()
-        return ForegroundInfo(
-            NOTIFICATION_ID,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        )
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // The typed foreground-service overload and DATA_SYNC constant were added in API 29.
+            ForegroundInfo(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            // Keep API 24–28 compatible with the original two-argument constructor.
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun errorData(message: String) =
