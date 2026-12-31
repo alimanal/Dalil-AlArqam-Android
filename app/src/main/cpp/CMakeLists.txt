@@ -1,36 +1,47 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(daleel_rar_native LANGUAGES C CXX)
+
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+find_package(Threads REQUIRED)
 
-include(FetchContent)
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(ENABLE_TEST OFF CACHE BOOL "" FORCE)
-set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-set(ENABLE_TAR OFF CACHE BOOL "" FORCE)
-set(ENABLE_CPIO OFF CACHE BOOL "" FORCE)
-set(ENABLE_CAT OFF CACHE BOOL "" FORCE)
-set(ENABLE_XATTR OFF CACHE BOOL "" FORCE)
-set(ENABLE_ACL OFF CACHE BOOL "" FORCE)
-set(ENABLE_ICONV OFF CACHE BOOL "" FORCE)
-set(ENABLE_EXPAT OFF CACHE BOOL "" FORCE)
-set(ENABLE_LIBXML2 OFF CACHE BOOL "" FORCE)
-set(ENABLE_OPENSSL OFF CACHE BOOL "" FORCE)
-set(ENABLE_ZLIB OFF CACHE BOOL "" FORCE)
-set(ENABLE_BZip2 OFF CACHE BOOL "" FORCE)
-set(ENABLE_LZMA OFF CACHE BOOL "" FORCE)
-set(ENABLE_LZ4 OFF CACHE BOOL "" FORCE)
-set(ENABLE_ZSTD OFF CACHE BOOL "" FORCE)
-set(ENABLE_LIBB2 OFF CACHE BOOL "" FORCE)
+# Pinned official RARLAB UnRAR 7.3.3 source is vendored in ./unrar.
+# See UNRAR-NOTICE.txt and unrar/upstream.json for source origin and license.
+set(UNRAR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/unrar")
+if(NOT EXISTS "${UNRAR_DIR}/dll.cpp" OR NOT EXISTS "${UNRAR_DIR}/license.txt")
+    message(FATAL_ERROR "Vendored RARLAB UnRAR source is incomplete.")
+endif()
 
-FetchContent_Declare(
-    libarchive
-    GIT_REPOSITORY https://github.com/libarchive/libarchive.git
-    GIT_TAG v3.8.12
-    GIT_SHALLOW TRUE
+set(UNRAR_SOURCES
+    rar.cpp strlist.cpp strfn.cpp pathfn.cpp smallfn.cpp global.cpp file.cpp filefn.cpp filcreat.cpp
+    archive.cpp arcread.cpp unicode.cpp system.cpp crypt.cpp crc.cpp rawread.cpp encname.cpp
+    resource.cpp match.cpp timefn.cpp rdwrfn.cpp consio.cpp options.cpp errhnd.cpp rarvm.cpp secpassword.cpp
+    rijndael.cpp getbits.cpp sha1.cpp sha256.cpp blake2s.cpp hash.cpp extinfo.cpp extract.cpp volume.cpp
+    list.cpp find.cpp unpack.cpp headers.cpp threadpool.cpp rs16.cpp cmddata.cpp ui.cpp largepage.cpp
+    filestr.cpp scantree.cpp dll.cpp qopen.cpp
 )
-FetchContent_MakeAvailable(libarchive)
+list(TRANSFORM UNRAR_SOURCES PREPEND "${UNRAR_DIR}/")
+
+add_library(unrar_core STATIC ${UNRAR_SOURCES})
+target_include_directories(unrar_core PUBLIC "${UNRAR_DIR}")
+target_compile_features(unrar_core PUBLIC cxx_std_17)
+target_compile_definitions(unrar_core PRIVATE
+    RARDLL
+    RAR_SMP
+    _FILE_OFFSET_BITS=64
+    _LARGEFILE_SOURCE
+)
+target_compile_options(unrar_core PRIVATE
+    -fPIC
+    -Wno-logical-op-parentheses
+    -Wno-switch
+    -Wno-dangling-else
+)
+target_link_libraries(unrar_core PUBLIC Threads::Threads)
 
 add_library(rar_native SHARED native_rar_extractor.cpp)
+target_include_directories(rar_native PRIVATE "${UNRAR_DIR}")
 target_compile_features(rar_native PRIVATE cxx_std_17)
+target_compile_definitions(rar_native PRIVATE _FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
 target_compile_options(rar_native PRIVATE -Wall -Wextra -Werror=return-type)
-target_link_libraries(rar_native PRIVATE archive_static log)
+find_library(log-lib log)
+target_link_libraries(rar_native PRIVATE unrar_core ${log-lib} Threads::Threads)

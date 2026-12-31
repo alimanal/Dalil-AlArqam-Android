@@ -12,6 +12,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import kotlinx.coroutines.runBlocking
@@ -91,6 +93,53 @@ class NativeRarExtractorInstrumentationTests {
     }
 
     @Test
+    fun extractsActuallyCompressedRar5EntryWithUnrarStreamingCallback() {
+        // This upstream fixture is explicitly a compressed RAR5 stream, not RAR_STORE.
+        // Its decoded test.bin payload is 300 little-endian uint32 values.
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val root = File(context.cacheDir, "unrar-compressed-rar5-" + System.nanoTime()).apply { mkdirs() }
+        val archiveFile = File(root, "test_read_format_rar5_compressed.rar")
+        val outputFile = File(root, "test.bin")
+        try {
+            val uuencoded = instrumentation.context.assets.open(
+                "test_read_format_rar5_compressed.rar.uu"
+            ).bufferedReader().use { it.readText() }
+            archiveFile.writeBytes(decodeUu(uuencoded))
+
+            val expected = ByteArray(300 * 4)
+            for (k in 1..300) {
+                val value = maxOf(0, k * k - 3 * k + 1)
+                val offset = (k - 1) * 4
+                expected[offset] = (value and 0xff).toByte()
+                expected[offset + 1] = ((value ushr 8) and 0xff).toByte()
+                expected[offset + 2] = ((value ushr 16) and 0xff).toByte()
+                expected[offset + 3] = ((value ushr 24) and 0xff).toByte()
+            }
+
+            FileInputStream(archiveFile).use { input ->
+                FileOutputStream(outputFile).use { output ->
+                    val result = NativeRarExtractor.extractFirstFileForTest(
+                        input.fd,
+                        output.fd
+                    )
+                    output.fd.sync()
+                    assertEquals(expected.size.toLong(), result.sizeBytes)
+                    assertEquals(
+                        "588870a2dade35c2650fbb7898c9a9c7f21fce7c281198604e8d0c9737f2c375",
+                        result.sha256
+                    )
+                    assertTrue(expected.contentEquals(outputFile.readBytes()))
+                }
+            }
+            assertEquals(64, NativeRarExtractor.archiveSizeWidthBits())
+            assertTrue("RAR5 support must be provided by official UnRAR.", NativeRarExtractor.formatCapabilities() and 2 != 0)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun parsesRar5HeaderWithoutFallingBackToJunrarAndRecognizesLargeLengthWidth() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "native-rar5-" + System.nanoTime()).apply { mkdirs() }
@@ -153,4 +202,40 @@ class NativeRarExtractorInstrumentationTests {
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun decodeUu(text: String): ByteArray {
+        val output = ByteArrayOutputStream()
+        var inPayload = false
+        for (line in text.lineSequence()) {
+            if (line.startsWith("begin ")) {
+                inPayload = true
+                continue
+            }
+            if (!inPayload) continue
+            if (line == "end" || line == "`") break
+            if (line.isEmpty()) continue
+
+            val expectedLineBytes = (line[0].code - 32) and 0x3f
+            var written = 0
+            var index = 1
+            while (written < expectedLineBytes && index + 3 < line.length) {
+                val a = (line[index].code - 32) and 0x3f
+                val b = (line[index + 1].code - 32) and 0x3f
+                val c = (line[index + 2].code - 32) and 0x3f
+                val d = (line[index + 3].code - 32) and 0x3f
+                val decoded = byteArrayOf(
+                    ((a shl 2) or (b ushr 4)).toByte(),
+                    ((b shl 4) or (c ushr 2)).toByte(),
+                    ((c shl 6) or d).toByte()
+                )
+                val amount = minOf(3, expectedLineBytes - written)
+                output.write(decoded, 0, amount)
+                written += amount
+                index += 4
+            }
+            check(written == expectedLineBytes) { "Malformed upstream uuencoded RAR fixture." }
+        }
+        check(inPayload && output.size() > 0) { "RAR5 compressed fixture was empty." }
+        return output.toByteArray()
+    }
+
 }

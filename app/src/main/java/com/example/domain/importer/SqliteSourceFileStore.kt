@@ -10,7 +10,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.UUID
@@ -218,8 +217,10 @@ class SqliteSourceFileStore(
             check(completed.length() == extracted) {
                 "حجم قاعدة البيانات المستخرجة لا يطابق عدد البايتات المستخرجة؛ أُلغيت عملية التسجيل."
             }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            StagedSource(completed, uri.toString(), extracted, hash)
+            check(streamedSha256.length == 64) {
+                "لم يُرجع محرك UnRAR بصمة SHA-256 كاملة."
+            }
+            StagedSource(completed, uri.toString(), extracted, streamedSha256)
         } catch (error: Throwable) {
             partial.delete()
             completed.delete()
@@ -264,6 +265,7 @@ class SqliteSourceFileStore(
         val partial = File(directory, "$id.db.part")
         val completed = File(directory, "$id.db")
         var extracted = 0L
+        var streamedSha256 = ""
         var nextSpaceCheckBytes = SPACE_CHECK_INTERVAL_BYTES
         val coroutineContext = currentCoroutineContext()
         try {
@@ -273,13 +275,13 @@ class SqliteSourceFileStore(
                 FileOutputStream(partial).use { output ->
                     // Duplicate the output descriptor so JNI never owns or closes the Kotlin stream.
                     ParcelFileDescriptor.dup(output.fd).use { outputDescriptor ->
-                        extracted = NativeRarExtractor.extract(
+                        val extraction = NativeRarExtractor.extract(
                             sourceDescriptor.fd,
                             outputDescriptor.fd
                         ) { extractedBytes ->
                             coroutineContext.ensureActive()
                             require(extractedBytes >= extracted) {
-                                "أبلغ محرك فك الضغط عن تقدّم غير متزايد."
+                                "أبلغ محرك UnRAR عن تقدّم غير متزايد."
                             }
                             extracted = extractedBytes
                             if (extractedBytes >= nextSpaceCheckBytes) {
@@ -292,6 +294,8 @@ class SqliteSourceFileStore(
                             }
                             onProgress(extractedBytes)
                         }
+                        extracted = extraction.sizeBytes
+                        streamedSha256 = extraction.sha256
                     }
                     output.fd.sync()
                 }
@@ -309,19 +313,8 @@ class SqliteSourceFileStore(
                 }
             }
 
-            // Hash the completed output in bounded 1 MiB reads. No archive or DB-sized
-            // byte array is created, and the original SAF document remains read-only.
-            val digest = MessageDigest.getInstance("SHA-256")
-            FileInputStream(partial).use { hashInput ->
-                val buffer = ByteArray(COPY_BUFFER_BYTES)
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val count = hashInput.read(buffer)
-                    if (count < 0) break
-                    if (count == 0) continue
-                    digest.update(buffer, 0, count)
-                }
-            }
+            // SHA-256 was updated natively for each UCM_PROCESSDATA output chunk.
+            // No second 26+ GiB disk read is performed after extraction.
             coroutineContext.ensureActive()
             check(partial.renameTo(completed)) {
                 "تعذر تثبيت قاعدة البيانات المستخرجة من RAR في التخزين الداخلي."

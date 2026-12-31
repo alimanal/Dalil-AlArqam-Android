@@ -1,14 +1,21 @@
 package com.example.domain.importer
 
-
 /**
- * 64-bit native RAR extraction bridge. The input is the original SAF descriptor;
- * output is a private staging descriptor. No archive bytes are materialized in the JVM heap.
+ * JNI bridge to the pinned official RARLAB UnRAR source.
+ *
+ * UnRAR emits decompressed chunks through UCM_PROCESSDATA. The callback writes
+ * them directly to the app-owned staging descriptor and updates SHA-256 without
+ * creating an archive-named file or materializing the expanded database in memory.
  */
 object NativeRarExtractor {
     fun interface ProgressListener {
         fun onProgress(extractedBytes: Long)
     }
+
+    data class ExtractionResult(
+        val sizeBytes: Long,
+        val sha256: String
+    )
 
     private val libraryLoaded: Boolean = runCatching {
         System.loadLibrary("rar_native")
@@ -33,38 +40,73 @@ object NativeRarExtractor {
         return nativeArchiveSizeWidthBits()
     }
 
-    fun extract(inputFd: Int, outputFd: Int, listener: ProgressListener): Long {
+    fun extract(
+        inputFd: Int,
+        outputFd: Int,
+        listener: ProgressListener
+    ): ExtractionResult = extractInternal(inputFd, outputFd, listener, databaseOnly = true)
+
+    internal fun extractFirstFileForTest(
+        inputFd: Int,
+        outputFd: Int,
+        listener: ProgressListener = ProgressListener { }
+    ): ExtractionResult = extractInternal(inputFd, outputFd, listener, databaseOnly = false)
+
+    private fun extractInternal(
+        inputFd: Int,
+        outputFd: Int,
+        listener: ProgressListener,
+        databaseOnly: Boolean
+    ): ExtractionResult {
         ensureAvailable()
-        val extracted = nativeExtractSqlite(inputFd, outputFd, listener)
-        return when {
-            extracted >= 0L -> extracted
-            extracted == -4L -> throw IllegalArgumentException(
-                "يحتوي أرشيف RAR على مسار غير آمن أو ملف قاعدة بيانات ليس ملفاً عادياً."
-            )
-            extracted == -5L -> throw IllegalArgumentException(
-                "تعذر فك الملف داخل أرشيف RAR؛ قد يكون مشفراً بكلمة مرور أو يستخدم طريقة ضغط غير مدعومة."
-            )
-            extracted == -6L -> throw IllegalStateException("أُوقفت عملية استخراج RAR.")
-            extracted == -8L -> throw IllegalStateException("تعذرت الكتابة إلى مساحة التخزين أثناء استخراج RAR.")
-            extracted == -9L -> throw IllegalArgumentException(
-                "لم يُعثر داخل أرشيف RAR على ملف .db أو .sqlite أو .sqlite3."
-            )
-            extracted == -10L -> throw OutOfMemoryError(
-                "نفدت الذاكرة الأصلية أثناء فك RAR؛ أُلغيت العملية قبل اعتماد قاعدة جزئية."
-            )
-            extracted == -11L -> throw IllegalStateException(
-                "توقف محرك فك ضغط RAR بسبب استثناء أصلي غير متوقع."
-            )
-            else -> throw IllegalArgumentException(
-                "تعذر قراءة أرشيف RAR4/RAR5 (رمز المحرك: $extracted)."
-            )
+        val digest = ByteArray(32)
+        val extracted = nativeExtractSqlite(inputFd, outputFd, listener, databaseOnly, digest)
+        if (extracted < 0L) {
+            throw when (extracted) {
+                -4L -> IllegalArgumentException(
+                    "يحتوي أرشيف RAR على مسار غير آمن أو رابط/ملف قاعدة بيانات غير عادي."
+                )
+                -5L -> IllegalArgumentException(
+                    "أرشيف RAR مشفر بكلمة مرور أو يتطلب كلمة مرور غير متاحة."
+                )
+                -6L -> IllegalStateException("أُوقفت عملية استخراج RAR.")
+                -7L -> IllegalArgumentException("حجم الملف المستخرج تجاوز حدود 64-bit الآمنة.")
+                -8L -> IllegalStateException("تعذرت الكتابة إلى مساحة التخزين أثناء استخراج RAR.")
+                -9L -> IllegalArgumentException(
+                    "لم يُعثر داخل أرشيف RAR على ملف .db أو .sqlite أو .sqlite3."
+                )
+                -10L -> OutOfMemoryError(
+                    "نفدت الذاكرة الأصلية أثناء فك RAR؛ أُلغيت العملية قبل اعتماد قاعدة جزئية."
+                )
+                -11L -> IllegalStateException("توقف محرك UnRAR بسبب استثناء أصلي غير متوقع.")
+                -12L -> IllegalArgumentException(
+                    "قاعدة البيانات موزعة على أجزاء RAR متعددة؛ يلزم توفير جميع الأجزاء."
+                )
+                -13L -> IllegalStateException(
+                    "أُوقف الاستخراج بواسطة فحص المساحة أو متابعة التقدم؛ حُذفت النسخة الجزئية."
+                )
+                -14L -> IllegalArgumentException(
+                    "فشل تحقق CRC لبيانات RAR؛ قد يكون الأرشيف تالفاً أو غير مكتمل."
+                )
+                else -> IllegalArgumentException(
+                    "تعذر قراءة أرشيف RAR4/RAR5 عبر UnRAR (رمز المحرك: $extracted)."
+                )
+            }
         }
+        return ExtractionResult(
+            sizeBytes = extracted,
+            sha256 = digest.joinToString("") {
+                (it.toInt() and 0xff).toString(16).padStart(2, '0')
+            }
+        )
     }
 
     private external fun nativeExtractSqlite(
         inputFd: Int,
         outputFd: Int,
-        listener: ProgressListener
+        listener: ProgressListener,
+        databaseOnly: Boolean,
+        digestOutput: ByteArray
     ): Long
 
     private external fun nativeRarFormatCapabilities(): Int
