@@ -836,10 +836,12 @@ object SqliteDbImporter {
             } else baseSelectQuery
             queryArgs = null
         }
-        if (maxSourceRows != null) {
-            // All bounded-preview calls start at the beginning, so every query shape can use
-            // one SQL LIMIT without OFFSET or a second query over the source.
-            selectQuery += " LIMIT $maxSourceRows"
+        // All bounded-preview calls start at the beginning, so every query shape can use
+        // one SQL LIMIT without OFFSET or a second query over the source.
+        val effectiveSelectQuery = if (maxSourceRows != null) {
+            "$selectQuery LIMIT $maxSourceRows"
+        } else {
+            selectQuery
         }
         val phoneCount = config.phoneColumns.size
         val isPlaintext = isPlaintextSqliteFile(file)
@@ -957,7 +959,7 @@ object SqliteDbImporter {
                 null,
                 SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { db ->
-                db.rawQuery(selectQuery, queryArgs).use { cursor ->
+                db.rawQuery(effectiveSelectQuery, queryArgs).use { cursor ->
                     streamCursor(cursor)
                 }
             }
