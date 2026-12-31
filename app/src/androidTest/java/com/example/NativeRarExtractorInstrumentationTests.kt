@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.domain.importer.NativeRarExtractor
 import com.example.domain.importer.NativeZipExtractor
+import com.example.domain.importer.ExternalSqliteExplorerRepository
 import com.example.domain.importer.SqliteSourceFileStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -16,6 +17,8 @@ import java.io.File
 import android.os.ParcelFileDescriptor
 import java.security.MessageDigest
 import java.util.zip.CRC32
+import java.util.zip.Deflater
+import java.util.zip.DeflaterOutputStream
 import kotlinx.coroutines.runBlocking
 
 @RunWith(AndroidJUnit4::class)
@@ -238,6 +241,240 @@ class NativeRarExtractorInstrumentationTests {
     }
 
 
+
+    @Test
+    fun nativeZipParserReportsSpecificEocdFailureReasonCode() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "zip-reason-code-" + System.nanoTime()).apply { mkdirs() }
+        val invalidArchive = File(root, "missing-eocd.zip")
+        try {
+            invalidArchive.writeBytes(ByteArray(128) { it.toByte() })
+            val error = ParcelFileDescriptor.open(
+                invalidArchive,
+                ParcelFileDescriptor.MODE_READ_ONLY
+            ).use { input ->
+                runCatching {
+                    NativeZipExtractor.databaseCompressionMethod(input.fd)
+                }.exceptionOrNull()
+            }
+            assertTrue(
+                "The UI-facing exception must expose the exact parser reason code.",
+                error?.message.orEmpty().contains("ZIP-RSN-EOCD-NOT-FOUND/-31")
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewsFullSqliteSchemaFromZip64Deflate64WithoutInflatingTheDatabaseTail() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "schema-prefix-zip64-" + System.nanoTime()).apply { mkdirs() }
+        val database = File(root, "logsdb.db")
+        val archive = File(root, "logsdb-deflate64-zip64.zip")
+        val store = SqliteSourceFileStore(context.contentResolver, context.filesDir, context)
+        val prefixLimit = 4L * 1024L * 1024L
+        try {
+            createSchemaPreviewDatabase(database)
+            val originalBytes = database.readBytes()
+            archive.writeBytes(zip64Deflate64("nested/logsdb.db", originalBytes))
+
+            ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
+                assertEquals(9, NativeZipExtractor.databaseCompressionMethod(input.fd))
+            }
+            val prefix = store.extractDatabasePrefix(Uri.fromFile(archive), prefixLimit)
+            try {
+                assertEquals(prefixLimit, prefix.prefixBytes)
+                assertEquals(database.length(), prefix.logicalDatabaseSizeBytes)
+                assertTrue("Only the bounded prefix may be decompressed.", prefix.prefixBytes < database.length())
+                assertEquals(database.length(), prefix.file.length())
+
+                val schema = ExternalSqliteExplorerRepository.inspectSchemaPrefix(prefix.file)
+                val people = schema.tables.single { it.name == "people" }
+                val phones = schema.tables.single { it.name == "phones" }
+                assertTrue(people.columns.any { it.name == "display_name" })
+                assertTrue(people.indexes.any { it.name == "idx_people_display_name" && it.unique })
+                assertTrue(phones.columns.any { it.name == "person_id" })
+                assertTrue(phones.indexes.any { it.name == "idx_phones_person" })
+                assertTrue(schema.relationships.any {
+                    it.childTable == "phones" && it.childColumn == "person_id" &&
+                        it.parentTable == "people" && it.parentColumn == "person_id"
+                })
+            } finally {
+                store.delete(prefix.file)
+            }
+        } finally {
+            database.delete()
+            archive.delete()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewsFullSqliteSchemaFromRar5WithoutExtractingTheDatabaseTail() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "schema-prefix-rar5-" + System.nanoTime()).apply { mkdirs() }
+        val database = File(root, "logsdb.db")
+        val archive = File(root, "logsdb-store.rar")
+        val store = SqliteSourceFileStore(context.contentResolver, context.filesDir, context)
+        val prefixLimit = 4L * 1024L * 1024L
+        try {
+            createSchemaPreviewDatabase(database)
+            val originalBytes = database.readBytes()
+            archive.writeBytes(rar5Stored("nested/logsdb.db", originalBytes))
+            assertTrue(store.isRarArchive(Uri.fromFile(archive)))
+
+            val prefix = store.extractDatabasePrefix(Uri.fromFile(archive), prefixLimit)
+            try {
+                assertEquals(prefixLimit, prefix.prefixBytes)
+                assertEquals(database.length(), prefix.logicalDatabaseSizeBytes)
+                assertTrue("UnRAR must stop after the requested prefix.", prefix.prefixBytes < database.length())
+                assertEquals(database.length(), prefix.file.length())
+
+                val schema = ExternalSqliteExplorerRepository.inspectSchemaPrefix(prefix.file)
+                val people = schema.tables.single { it.name == "people" }
+                val phones = schema.tables.single { it.name == "phones" }
+                assertTrue(people.columns.any { it.name == "display_name" })
+                assertTrue(people.indexes.any { it.name == "idx_people_display_name" && it.unique })
+                assertTrue(phones.columns.any { it.name == "person_id" })
+                assertTrue(phones.indexes.any { it.name == "idx_phones_person" })
+                assertTrue(schema.relationships.any {
+                    it.childTable == "phones" && it.childColumn == "person_id" &&
+                        it.parentTable == "people" && it.parentColumn == "person_id"
+                })
+            } finally {
+                store.delete(prefix.file)
+            }
+        } finally {
+            database.delete()
+            archive.delete()
+            root.deleteRecursively()
+        }
+    }
+
+    private fun createSchemaPreviewDatabase(file: File) {
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            db.execSQL("PRAGMA page_size=4096")
+            db.execSQL(
+                "CREATE TABLE people(person_id INTEGER PRIMARY KEY, display_name TEXT NOT NULL)"
+            )
+            db.execSQL("CREATE UNIQUE INDEX idx_people_display_name ON people(display_name)")
+            db.execSQL(
+                "CREATE TABLE phones(phone_id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL " +
+                    "REFERENCES people(person_id), phone TEXT NOT NULL)"
+            )
+            db.execSQL("CREATE INDEX idx_phones_person ON phones(person_id)")
+            db.execSQL("CREATE TABLE filler(payload BLOB NOT NULL)")
+            db.execSQL("INSERT INTO filler(payload) VALUES(zeroblob(12582912))")
+        }
+    }
+
+    private fun zip64Deflate64(entryName: String, payload: ByteArray): ByteArray {
+        val name = entryName.toByteArray(Charsets.UTF_8)
+        val compressed = ByteArrayOutputStream().also { target ->
+            val deflater = Deflater(Deflater.NO_COMPRESSION, true)
+            try {
+                DeflaterOutputStream(target, deflater, 1024 * 1024).use { it.write(payload) }
+            } finally {
+                deflater.end()
+            }
+        }.toByteArray()
+        val crc = CRC32().also { it.update(payload) }.value
+        val out = ByteArrayOutputStream()
+
+        out.writeLe32(0x04034b50L); out.writeLe16(45); out.writeLe16(0); out.writeLe16(9)
+        out.writeLe16(0); out.writeLe16(0); out.writeLe32(crc)
+        out.writeLe32(0xffffffffL); out.writeLe32(0xffffffffL)
+        out.writeLe16(name.size); out.writeLe16(20); out.write(name)
+        out.writeLe16(1); out.writeLe16(16)
+        out.writeLe64(payload.size.toLong()); out.writeLe64(compressed.size.toLong())
+        out.write(compressed)
+
+        val centralOffset = out.size().toLong()
+        val central = ByteArrayOutputStream()
+        central.writeLe32(0x02014b50L); central.writeLe16(45); central.writeLe16(45)
+        central.writeLe16(0); central.writeLe16(9); central.writeLe16(0); central.writeLe16(0)
+        central.writeLe32(crc); central.writeLe32(0xffffffffL); central.writeLe32(0xffffffffL)
+        central.writeLe16(name.size); central.writeLe16(28); central.writeLe16(0)
+        central.writeLe16(0); central.writeLe16(0); central.writeLe32(0x81a40000L)
+        central.writeLe32(0xffffffffL); central.write(name)
+        central.writeLe16(1); central.writeLe16(24)
+        central.writeLe64(payload.size.toLong()); central.writeLe64(compressed.size.toLong())
+        central.writeLe64(0L)
+        val centralBytes = central.toByteArray()
+        out.write(centralBytes)
+        val centralSize = centralBytes.size.toLong()
+        val zip64EndOffset = out.size().toLong()
+        out.writeLe32(0x06064b50L); out.writeLe64(44L); out.writeLe16(45); out.writeLe16(45)
+        out.writeLe32(0L); out.writeLe32(0L); out.writeLe64(1L); out.writeLe64(1L)
+        out.writeLe64(centralSize); out.writeLe64(centralOffset)
+        out.writeLe32(0x07064b50L); out.writeLe32(0L)
+        out.writeLe64(zip64EndOffset); out.writeLe32(1L)
+        out.writeLe32(0x06054b50L); out.writeLe16(0); out.writeLe16(0)
+        out.writeLe16(0xffff); out.writeLe16(0xffff)
+        out.writeLe32(0xffffffffL); out.writeLe32(0xffffffffL); out.writeLe16(0)
+        return out.toByteArray()
+    }
+
+    private fun rar5Stored(entryName: String, payload: ByteArray): ByteArray {
+        val name = entryName.toByteArray(Charsets.UTF_8)
+        val crc = CRC32().also { it.update(payload) }.value
+        val out = ByteArrayOutputStream()
+        out.write(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00))
+
+        val mainHeader = ByteArrayOutputStream().apply {
+            writeRarVInt(1L) // HEAD_MAIN
+            writeRarVInt(0L) // Header flags
+            writeRarVInt(0L) // Archive flags
+        }.toByteArray()
+        writeRar5Block(out, mainHeader)
+
+        val fileHeader = ByteArrayOutputStream().apply {
+            writeRarVInt(2L) // HEAD_FILE
+            writeRarVInt(2L) // HFL_DATA
+            writeRarVInt(payload.size.toLong())
+            writeRarVInt(4L) // FHFL_CRC32
+            writeRarVInt(payload.size.toLong())
+            writeRarVInt(0L) // File attributes
+            writeLe32(crc)
+            writeRarVInt(0L) // Store method, RAR5
+            writeRarVInt(1L) // Unix host
+            writeRarVInt(name.size.toLong())
+            write(name)
+        }.toByteArray()
+        writeRar5Block(out, fileHeader)
+        out.write(payload)
+
+        val endHeader = ByteArrayOutputStream().apply {
+            writeRarVInt(5L) // HEAD_ENDARC
+            writeRarVInt(0L)
+            writeRarVInt(0L)
+        }.toByteArray()
+        writeRar5Block(out, endHeader)
+        return out.toByteArray()
+    }
+
+    private fun writeRar5Block(output: ByteArrayOutputStream, body: ByteArray) {
+        val size = ByteArrayOutputStream().apply { writeRarVInt(body.size.toLong()) }.toByteArray()
+        val crc = CRC32().also {
+            it.update(size)
+            it.update(body)
+        }.value
+        output.writeLe32(crc)
+        output.write(size)
+        output.write(body)
+    }
+
+    private fun ByteArrayOutputStream.writeRarVInt(value: Long) {
+        var remaining = value
+        while (true) {
+            var current = (remaining and 0x7fL).toInt()
+            remaining = remaining ushr 7
+            if (remaining != 0L) current = current or 0x80
+            write(current)
+            if (remaining == 0L) break
+        }
+    }
 
     private fun replaceExactBytes(source: ByteArray, old: ByteArray, replacement: ByteArray): Int {
         require(old.isNotEmpty() && old.size == replacement.size)

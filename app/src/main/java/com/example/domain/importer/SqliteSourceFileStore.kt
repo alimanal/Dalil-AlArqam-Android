@@ -36,6 +36,14 @@ class SqliteSourceFileStore(
         val sha256: String
     )
 
+    data class PrefixStagedSource(
+        val file: File,
+        val originalUri: String,
+        val prefixBytes: Long,
+        val logicalDatabaseSizeBytes: Long,
+        val prefixSha256: String
+    )
+
     suspend fun stage(
         uri: Uri,
         expectedSizeBytes: Long = -1L,
@@ -210,6 +218,224 @@ class SqliteSourceFileStore(
                     "تعذر قراءة أرشيف ZIP الأصلي؛ تحقق من سلامة الأرشيف أو طريقة الضغط أو التشفير.",
                     error
                 )
+            }
+        }
+    }
+
+    /**
+     * Extracts only the leading SQLite pages needed for schema inspection. The staged file is
+     * sparsely extended to the page count declared in the SQLite header so the read-only SQLite
+     * pager can open it without materializing the remaining database bytes.
+     *
+     * This is a schema-preview path, not an integrity check: the unconsumed archive tail and its
+     * final CRC/hash cannot be verified until the normal full extraction path is used.
+     */
+    suspend fun extractDatabasePrefix(
+        uri: Uri,
+        maxPrefixBytes: Long = DEFAULT_SCHEMA_PREFIX_BYTES
+    ): PrefixStagedSource = withContext(Dispatchers.IO) {
+        require(maxPrefixBytes in MIN_SCHEMA_PREFIX_BYTES..MAX_SCHEMA_PREFIX_BYTES) {
+            "حجم بادئة معاينة مخطط SQLite خارج الحدود المسموح بها."
+        }
+        val format = detectSourceFormat(uri)
+        require(format != SqliteSourceFormat.SQLITE || maxPrefixBytes >= SQLITE_HEADER_BYTES) {
+            "بادئة SQLite أصغر من الترويسة المطلوبة."
+        }
+        val directory = File(filesDir, SOURCE_DIRECTORY)
+        check(directory.exists() || directory.mkdirs()) {
+            "تعذر إنشاء مساحة معاينة مخطط قاعدة البيانات."
+        }
+        val partial = File(directory, "${UUID.randomUUID()}.schema-preview.part")
+        var prefixBytes = 0L
+        var sha256 = ""
+        try {
+            when (format) {
+                SqliteSourceFormat.ZIP -> {
+                    val input = contentResolver.openFileDescriptor(uri, "r")
+                        ?: throw IllegalStateException("تعذر فتح أرشيف ZIP لمعاينة المخطط.")
+                    input.use { source ->
+                        FileOutputStream(partial).use { output ->
+                            val method = NativeZipExtractor.databaseCompressionMethod(source.fd)
+                            val result = if (method == NativeZipExtractor.DEFLATE64_METHOD) {
+                                ParcelFileDescriptor.dup(output.fd).use { target ->
+                                    NativeZipExtractor.extractDatabaseDeflate64Prefix(
+                                        source.fd, target.fd, maxPrefixBytes
+                                    )
+                                }
+                            } else {
+                                extractZipPrefixWithLibarchive(source.fd, output, maxPrefixBytes)
+                            }
+                            prefixBytes = result.sizeBytes
+                            sha256 = result.sha256
+                            output.fd.sync()
+                        }
+                    }
+                }
+                SqliteSourceFormat.RAR4, SqliteSourceFormat.RAR5 -> {
+                    val input = contentResolver.openFileDescriptor(uri, "r")
+                        ?: throw IllegalStateException("تعذر فتح أرشيف RAR لمعاينة المخطط.")
+                    input.use { source ->
+                        FileOutputStream(partial).use { output ->
+                            ParcelFileDescriptor.dup(output.fd).use { target ->
+                                val result = NativeRarExtractor.extractPrefix(
+                                    source.fd, target.fd, maxPrefixBytes
+                                )
+                                prefixBytes = result.sizeBytes
+                                sha256 = result.sha256
+                            }
+                            output.fd.sync()
+                        }
+                    }
+                }
+                SqliteSourceFormat.SQLITE -> {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val input = contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("تعذر فتح قاعدة SQLite لمعاينة المخطط.")
+                    input.use { source ->
+                        FileOutputStream(partial).use { output ->
+                            val buffer = ByteArray(minOf(COPY_BUFFER_BYTES.toLong(), maxPrefixBytes).toInt())
+                            while (prefixBytes < maxPrefixBytes) {
+                                val requested = minOf(buffer.size.toLong(), maxPrefixBytes - prefixBytes).toInt()
+                                val count = source.read(buffer, 0, requested)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                output.write(buffer, 0, count)
+                                digest.update(buffer, 0, count)
+                                prefixBytes += count.toLong()
+                            }
+                            output.fd.sync()
+                        }
+                    }
+                    sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                }
+            }
+            require(prefixBytes >= SQLITE_HEADER_BYTES) {
+                "لم تُستخرج بادئة كافية لقراءة ترويسة SQLite."
+            }
+            val logicalSize = readSqliteLogicalSize(partial)
+            require(logicalSize >= prefixBytes) {
+                "حجم SQLite المعلن أصغر من البادئة المستخرجة؛ ترويسة قاعدة البيانات غير متسقة."
+            }
+            if (logicalSize > prefixBytes) {
+                // ftruncate creates a sparse tail; SQLite reads only schema pages present in the prefix.
+                java.io.RandomAccessFile(partial, "rw").use { sparse ->
+                    sparse.setLength(logicalSize)
+                    sparse.fd.sync()
+                }
+            }
+            check(partial.isFile && partial.length() == logicalSize) {
+                "تعذر تثبيت طول قاعدة البيانات المنطقي لمعاينة المخطط."
+            }
+            PrefixStagedSource(
+                file = partial,
+                originalUri = uri.toString(),
+                prefixBytes = prefixBytes,
+                logicalDatabaseSizeBytes = logicalSize,
+                prefixSha256 = sha256
+            )
+        } catch (error: Throwable) {
+            partial.delete()
+            throw error
+        }
+    }
+
+    private fun readSqliteLogicalSize(file: File): Long {
+        val header = ByteArray(SQLITE_HEADER_BYTES.toInt())
+        file.inputStream().use { input ->
+            var offset = 0
+            while (offset < header.size) {
+                val count = input.read(header, offset, header.size - offset)
+                if (count < 0) break
+                if (count > 0) offset += count
+            }
+            require(offset == header.size) { "ترويسة SQLite غير مكتملة في البادئة." }
+        }
+        require(header.copyOfRange(0, SQLITE_MAGIC.size).contentEquals(SQLITE_MAGIC)) {
+            "المعاينة المحدودة تتطلب قاعدة SQLite قياسية غير مشفرة."
+        }
+        val rawPageSize = (header[16].toInt() and 0xff) or
+            ((header[17].toInt() and 0xff) shl 8)
+        val pageSize = if (rawPageSize == 1) 65_536L else rawPageSize.toLong()
+        require(pageSize in 512L..65_536L && (pageSize and (pageSize - 1L)) == 0L) {
+            "حجم صفحة SQLite في الترويسة غير صالح."
+        }
+        val pageCount = (header[28].toLong() and 0xffL) or
+            ((header[29].toLong() and 0xffL) shl 8) or
+            ((header[30].toLong() and 0xffL) shl 16) or
+            ((header[31].toLong() and 0xffL) shl 24)
+        require(pageCount > 0L && pageCount <= Long.MAX_VALUE / pageSize) {
+            "عدد صفحات SQLite غير موجود أو يتجاوز مجال 64-bit."
+        }
+        return pageCount * pageSize
+    }
+
+    private fun extractZipPrefixWithLibarchive(
+        inputFd: Int,
+        output: FileOutputStream,
+        maxPrefixBytes: Long
+    ): NativeZipExtractor.ExtractionResult {
+        var archive = 0L
+        var opened = false
+        var foundDatabase = false
+        var extracted = 0L
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            archive = Archive.readNew()
+            Archive.readSupportFormatZipSeekable(archive)
+            Archive.readOpenFileName(
+                archive,
+                "/proc/self/fd/$inputFd".toByteArray(Charsets.US_ASCII),
+                COPY_BUFFER_BYTES.toLong()
+            )
+            opened = true
+            val buffer = ByteBuffer.allocateDirect(minOf(COPY_BUFFER_BYTES.toLong(), maxPrefixBytes).toInt())
+            while (true) {
+                val entry = Archive.readNextHeader(archive)
+                if (entry == 0L) break
+                val name = ArchiveEntry.pathnameUtf8(entry)
+                    ?: throw IllegalArgumentException("يحتوي ZIP على اسم ملف غير صالح.")
+                require(isSafeZipEntryName(name)) { "يحتوي ZIP على مسار غير آمن: $name" }
+                if (!isArchiveDatabaseName(name)) {
+                    Archive.readDataSkip(archive)
+                    continue
+                }
+                require(!foundDatabase) { "يحتوي ZIP على أكثر من ملف قاعدة بيانات." }
+                foundDatabase = true
+                require(ArchiveEntry.filetype(entry) == ZIP_REGULAR_FILE_TYPE) {
+                    "مدخل قاعدة البيانات داخل ZIP ليس ملفاً عادياً."
+                }
+                require(!ArchiveEntry.isEncrypted(entry)) {
+                    "ملف قاعدة البيانات داخل ZIP مشفر أو يتطلب كلمة مرور."
+                }
+                while (extracted < maxPrefixBytes) {
+                    buffer.clear()
+                    buffer.limit(minOf(buffer.capacity().toLong(), maxPrefixBytes - extracted).toInt())
+                    Archive.readData(archive, buffer)
+                    val count = buffer.position()
+                    if (count == 0) break
+                    buffer.flip()
+                    digest.update(buffer.asReadOnlyBuffer())
+                    while (buffer.hasRemaining()) {
+                        check(output.channel.write(buffer) > 0) {
+                            "توقفت الكتابة أثناء استخراج بادئة ZIP."
+                        }
+                    }
+                    extracted += count.toLong()
+                }
+                break // Do not consume or decompress the remainder of this database entry.
+            }
+            require(foundDatabase) {
+                "لم يُعثر داخل أرشيف ZIP على ملف .db أو .sqlite أو .sqlite3."
+            }
+            require(extracted > 0L) { "مدخل قاعدة البيانات في ZIP فارغ." }
+            return NativeZipExtractor.ExtractionResult(
+                extracted,
+                digest.digest().joinToString("") { "%02x".format(it) }
+            )
+        } finally {
+            if (archive != 0L) {
+                if (opened) runCatching { Archive.readClose(archive) }
+                runCatching { Archive.readFree(archive) }
             }
         }
     }
@@ -495,6 +721,9 @@ class SqliteSourceFileStore(
         private val RAR4_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00)
         private val RAR5_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00)
         private const val COPY_BUFFER_BYTES = 1024 * 1024
+        private const val MIN_SCHEMA_PREFIX_BYTES = 1024L * 1024L
+        private const val DEFAULT_SCHEMA_PREFIX_BYTES = 4L * 1024L * 1024L
+        private const val MAX_SCHEMA_PREFIX_BYTES = 32L * 1024L * 1024L
         private const val ZIP_REGULAR_FILE_TYPE = 0x8000
         private const val SPACE_CHECK_INTERVAL_BYTES = 64L * 1024L * 1024L
         private const val MIN_SQLITE_FILE_BYTES = 16L

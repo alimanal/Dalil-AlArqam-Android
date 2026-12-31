@@ -27,21 +27,52 @@ object NativeZipExtractor {
     }
     fun extractDatabaseDeflate64(inputFd: Int, outputFd: Int, listener: ProgressListener) =
         extract(inputFd, outputFd, listener, true)
+
+    fun extractDatabaseDeflate64Prefix(
+        inputFd: Int,
+        outputFd: Int,
+        maxOutputBytes: Long
+    ): ExtractionResult {
+        require(maxOutputBytes > 0L) { "حجم بادئة ZIP المطلوب غير صالح." }
+        return extract(inputFd, outputFd, ProgressListener { }, true, maxOutputBytes)
+    }
     fun extractFirstFileForTest(
         inputFd: Int, outputFd: Int, listener: ProgressListener = ProgressListener { }
     ) = extract(inputFd, outputFd, listener, false)
-    private fun extract(inputFd: Int, outputFd: Int, listener: ProgressListener, databaseOnly: Boolean): ExtractionResult {
+    private fun extract(
+        inputFd: Int,
+        outputFd: Int,
+        listener: ProgressListener,
+        databaseOnly: Boolean,
+        maxOutputBytes: Long = 0L
+    ): ExtractionResult {
         ensureAvailable()
         val digest = ByteArray(32)
-        val size = nativeExtractDeflate64(inputFd, outputFd, listener, databaseOnly, digest)
+        val size = nativeExtractDeflate64(inputFd, outputFd, listener, databaseOnly, digest, maxOutputBytes)
         if (size < 0L) throw archiveError(size)
         return ExtractionResult(size, digest.joinToString("") {
             (it.toInt() and 0xff).toString(16).padStart(2, '0')
         })
     }
     private fun archiveError(code: Long): Throwable = when (code) {
-        -2L -> IllegalStateException("موفر SAF لم يوفّر واصف ZIP قابلاً للبحث العشوائي.")
-        -3L -> IllegalArgumentException("ترويسة ZIP أو الدليل المركزي/ZIP64 تالف أو غير صالح.")
+        -2L -> IllegalStateException("فشل الوصول العشوائي إلى ملف ZIP عبر SAF [ZIP-RSN-SAF-PREAD-FAILED/-2].")
+        -3L -> IllegalArgumentException("فشل تحقق بنية ZIP دون سبب فرعي معروف [ZIP-RSN-LEGACY-STRUCTURE/-3].")
+        -30L -> IllegalArgumentException("حجم ملف ZIP أصغر من ترويسة EOCD [ZIP-RSN-FILE-TOO-SMALL/-30].")
+        -31L -> IllegalArgumentException("لم يُعثر على EOCD صالح في نافذة نهاية ZIP [ZIP-RSN-EOCD-NOT-FOUND/-31].")
+        -32L -> IllegalArgumentException("حقول القرص في EOCD غير مدعومة أو غير متسقة [ZIP-RSN-MULTI-DISK-EOCD/-32].")
+        -33L -> IllegalArgumentException("Locator الخاص بـ ZIP64 مفقود أو غير صالح [ZIP-RSN-ZIP64-LOCATOR-INVALID/-33].")
+        -34L -> IllegalArgumentException("سجل ZIP64 EOCD غير صالح أو خارج حدود الملف [ZIP-RSN-ZIP64-EOCD-INVALID/-34].")
+        -35L -> IllegalArgumentException("عدد إدخالات ZIP64 غير متسق بين القرص والأرشيف [ZIP-RSN-ZIP64-DISK-COUNT-MISMATCH/-35].")
+        -36L -> IllegalArgumentException("عدد الإدخالات أو نطاق الدليل المركزي يتجاوز حدود ZIP [ZIP-RSN-CENTRAL-DIRECTORY-RANGE/-36].")
+        -37L -> IllegalArgumentException("توقيع أو طول سجل الدليل المركزي غير صالح [ZIP-RSN-CENTRAL-ENTRY-HEADER/-37].")
+        -38L -> IllegalArgumentException("أطوال الاسم أو Extra Field أو التعليق تتجاوز سجل الدليل المركزي [ZIP-RSN-CENTRAL-ENTRY-LENGTH/-38].")
+        -39L -> IllegalArgumentException("بنية Extra Field في الدليل المركزي غير صالحة [ZIP-RSN-EXTRA-FIELD-MALFORMED/-39].")
+        -40L -> IllegalArgumentException("حقول ZIP64 Extended Information ناقصة أو مبتورة [ZIP-RSN-ZIP64-EXTRA-INCOMPLETE/-40].")
+        -41L -> IllegalArgumentException("مدخل قاعدة البيانات يشير إلى قرص ZIP آخر [ZIP-RSN-ENTRY-ON-OTHER-DISK/-41].")
+        -42L -> IllegalArgumentException("ترويسة Local File Header غير صالحة أو طريقة الضغط لا تطابق Deflate64 [ZIP-RSN-LOCAL-HEADER-INVALID/-42].")
+        -43L -> IllegalArgumentException("أعلام Local Header لا تتطابق مع Central Directory [ZIP-RSN-LOCAL-FLAGS-MISMATCH/-43].")
+        -44L -> IllegalArgumentException("إزاحة البيانات المضغوطة أو نطاقها خارج الملف [ZIP-RSN-COMPRESSED-DATA-RANGE/-44].")
+        -45L -> IllegalArgumentException("اسم Local Header يختلف عن اسم Central Directory [ZIP-RSN-LOCAL-NAME-MISMATCH/-45].")
         -4L -> IllegalArgumentException("مسار ZIP غير آمن أو مدخل قاعدة البيانات ليس ملفاً عادياً.")
         -5L -> IllegalArgumentException("ملف قاعدة البيانات داخل ZIP مشفر أو متعدد التشفير.")
         -6L -> IllegalArgumentException("فشل فك Deflate64 أو تحقق الحجم/CRC؛ الأرشيف تالف أو مبتور.")
@@ -59,7 +90,7 @@ object NativeZipExtractor {
     private external fun nativeZipFirstRegularEntryCompressionMethod(inputFd: Int): Int
     private external fun nativeExtractDeflate64(
         inputFd: Int, outputFd: Int, listener: ProgressListener,
-        databaseOnly: Boolean, digestOutput: ByteArray
+        databaseOnly: Boolean, digestOutput: ByteArray, maxOutputBytes: Long
     ): Long
     private external fun nativeArchiveSizeWidthBits(): Int
 }

@@ -22,12 +22,21 @@ object ExternalSqliteExplorerRepository {
         val primaryKeyOrder: Int
     )
 
+    data class IndexInfo(
+        val name: String,
+        val unique: Boolean,
+        val columns: List<String>,
+        val origin: String,
+        val partial: Boolean
+    )
+
     data class TableInfo(
         val name: String,
         val estimatedRows: Long?,
         val rowIdColumn: String?,
         val columns: List<ColumnInfo>,
-        val indexedColumns: Set<String>
+        val indexedColumns: Set<String>,
+        val indexes: List<IndexInfo> = emptyList()
     ) {
         val hasRowId: Boolean get() = rowIdColumn != null
     }
@@ -80,6 +89,133 @@ object ExternalSqliteExplorerRepository {
         val query: (String, Array<String>?) -> Cursor,
         val close: () -> Unit
     )
+
+    /**
+     * Reads only SQLite schema pages from a bounded archive prefix. No row-count estimation,
+     * sample-row query, table scan, or write is performed by this method.
+     */
+    fun inspectSchemaPrefix(file: File): Schema {
+        require(file.isFile && file.length() >= 100L) {
+            "بادئة قاعدة SQLite غير موجودة أو أقصر من الترويسة."
+        }
+        val db = try {
+            FrameworkSQLiteDatabase.openDatabase(
+                file.absolutePath,
+                null,
+                FrameworkSQLiteDatabase.OPEN_READONLY or
+                    FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+            )
+        } catch (error: Exception) {
+            throw IllegalArgumentException(
+                "تعذر فتح صفحات مخطط SQLite ضمن البادئة المحدودة: ${error.message}",
+                error
+            )
+        }
+        return db.use { database ->
+            val definitions = mutableListOf<Pair<String, String>>()
+            database.rawQuery(
+                "SELECT name, COALESCE(sql, '') FROM sqlite_master " +
+                    "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    definitions += cursor.getString(0) to cursor.getString(1)
+                }
+            }
+            val tables = definitions.map { (tableName, createSql) ->
+                val columns = mutableListOf<ColumnInfo>()
+                database.rawQuery("PRAGMA table_info(${quote(tableName)})", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        columns += ColumnInfo(
+                            name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
+                            type = cursor.getString(cursor.getColumnIndexOrThrow("type")).orEmpty(),
+                            notNull = cursor.getInt(cursor.getColumnIndexOrThrow("notnull")) != 0,
+                            primaryKeyOrder = cursor.getInt(cursor.getColumnIndexOrThrow("pk"))
+                        )
+                    }
+                }
+                val indexes = mutableListOf<IndexInfo>()
+                val indexedColumns = linkedSetOf<String>()
+                columns.filter { it.primaryKeyOrder > 0 }
+                    .minByOrNull { it.primaryKeyOrder }?.let { indexedColumns += it.name }
+                database.rawQuery("PRAGMA index_list(${quote(tableName)})", null).use { cursor ->
+                    val nameColumn = cursor.getColumnIndexOrThrow("name")
+                    val uniqueColumn = cursor.getColumnIndexOrThrow("unique")
+                    val originColumn = cursor.getColumnIndex("origin")
+                    val partialColumn = cursor.getColumnIndex("partial")
+                    while (cursor.moveToNext()) {
+                        val indexName = cursor.getString(nameColumn)
+                        val indexColumns = mutableListOf<String>()
+                        database.rawQuery("PRAGMA index_info(${quote(indexName)})", null).use { indexCursor ->
+                            val columnName = indexCursor.getColumnIndexOrThrow("name")
+                            val sequence = indexCursor.getColumnIndexOrThrow("seqno")
+                            while (indexCursor.moveToNext()) {
+                                val value = if (indexCursor.isNull(columnName)) {
+                                    "<expression>"
+                                } else {
+                                    indexCursor.getString(columnName)
+                                }
+                                indexColumns += value
+                                if (indexCursor.getInt(sequence) == 0 && value != "<expression>") {
+                                    indexedColumns += value
+                                }
+                            }
+                        }
+                        indexes += IndexInfo(
+                            name = indexName,
+                            unique = cursor.getInt(uniqueColumn) != 0,
+                            columns = indexColumns,
+                            origin = if (originColumn >= 0) cursor.getString(originColumn).orEmpty() else "",
+                            partial = partialColumn >= 0 && cursor.getInt(partialColumn) != 0
+                        )
+                    }
+                }
+                val rowIdColumn = if (createSql.contains("WITHOUT ROWID", ignoreCase = true)) {
+                    null
+                } else {
+                    listOf("rowid", "_rowid_", "oid").firstOrNull { candidate ->
+                        columns.none { it.name.equals(candidate, ignoreCase = true) }
+                    }
+                }
+                TableInfo(
+                    name = tableName,
+                    estimatedRows = null,
+                    rowIdColumn = rowIdColumn,
+                    columns = columns,
+                    indexedColumns = indexedColumns,
+                    indexes = indexes
+                )
+            }
+            val tableByName = tables.associateBy { it.name }
+            val relationships = linkedSetOf<Relationship>()
+            for (table in tables) {
+                database.rawQuery("PRAGMA foreign_key_list(${quote(table.name)})", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val parent = cursor.getString(cursor.getColumnIndexOrThrow("table"))
+                        val childColumn = cursor.getString(cursor.getColumnIndexOrThrow("from"))
+                        val targetColumn = cursor.getString(cursor.getColumnIndexOrThrow("to")).orEmpty()
+                        val sequence = cursor.getInt(cursor.getColumnIndexOrThrow("seq"))
+                        val parentInfo = tableByName[parent] ?: continue
+                        val resolvedTarget = targetColumn.ifBlank {
+                            parentInfo.columns.filter { it.primaryKeyOrder > 0 }
+                                .sortedBy { it.primaryKeyOrder }
+                                .getOrNull(sequence)?.name.orEmpty()
+                        }
+                        if (childColumn.isNotBlank() && resolvedTarget.isNotBlank()) {
+                            relationships += Relationship(
+                                childTable = table.name,
+                                childColumn = childColumn,
+                                parentTable = parent,
+                                parentColumn = resolvedTarget,
+                                inferred = false
+                            )
+                        }
+                    }
+                }
+            }
+            Schema(tables, relationships.toList())
+        }
+    }
 
     suspend fun inspect(source: ExternalSqliteSourceEntity, passphrase: String? = null): Schema =
         withContext(Dispatchers.IO) {

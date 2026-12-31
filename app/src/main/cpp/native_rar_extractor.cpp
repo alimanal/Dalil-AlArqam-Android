@@ -37,6 +37,8 @@ struct ExtractContext {
     jobject listener = nullptr;
     jmethodID progressMethod = nullptr;
     int outputFd = -1;
+    uint64_t maxOutputBytes = 0;
+    bool prefixReached = false;
     uint64_t extracted = 0;
     uint64_t nextProgress = kCallbackChunkLimit;
     std::atomic<int> error{0};
@@ -116,7 +118,16 @@ int unrarCallback(UINT message, LPARAM userData, LPARAM p1, LPARAM p2) {
     size_t remaining = static_cast<size_t>(p2);
     const unsigned char* cursor = data;
     while (remaining > 0U) {
-        const size_t amount = std::min(remaining, static_cast<size_t>(kCallbackChunkLimit));
+        if (context->maxOutputBytes > 0U &&
+            context->extracted >= context->maxOutputBytes) {
+            context->prefixReached = true;
+            return -1; // Stop UnRAR after the requested prefix; do not decode the remainder.
+        }
+        size_t amount = std::min(remaining, static_cast<size_t>(kCallbackChunkLimit));
+        if (context->maxOutputBytes > 0U) {
+            const uint64_t allowed = context->maxOutputBytes - context->extracted;
+            amount = static_cast<size_t>(std::min<uint64_t>(amount, allowed));
+        }
         if (context->extracted > std::numeric_limits<uint64_t>::max() - amount) {
             context->error = -7;
             return -1;
@@ -129,6 +140,11 @@ int unrarCallback(UINT message, LPARAM userData, LPARAM p1, LPARAM p2) {
         context->extracted += amount;
         cursor += amount;
         remaining -= amount;
+        if (context->maxOutputBytes > 0U &&
+            context->extracted >= context->maxOutputBytes) {
+            context->prefixReached = true;
+            break;
+        }
     }
 
     if (context->extracted >= context->nextProgress) {
@@ -142,7 +158,7 @@ int unrarCallback(UINT message, LPARAM userData, LPARAM p1, LPARAM p2) {
             return -1;
         }
     }
-    return 1;
+    return context->prefixReached ? -1 : 1;
 }
 
 bool safeEntryName(const std::wstring& rawName) {
@@ -175,7 +191,7 @@ bool isDatabaseName(const std::wstring& rawName) {
 }
 
 jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
-                     bool databaseOnly, jbyteArray digestOutput) {
+                     bool databaseOnly, jbyteArray digestOutput, uint64_t maxOutputBytes = 0) {
     if (inputFd < 0 || outputFd < 0 || digestOutput == nullptr ||
         env->GetArrayLength(digestOutput) < SHA256_DIGEST_SIZE) return -1;
 
@@ -184,6 +200,7 @@ jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
 
     ExtractContext context;
     context.outputFd = outputFd;
+    context.maxOutputBytes = maxOutputBytes;
     sha256_init(&context.digest);
     if (env->GetJavaVM(&context.vm) != JNI_OK) return -6;
     if (listener != nullptr) {
@@ -269,7 +286,9 @@ jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
 
             selected = true;
             const int processStatus = RARProcessFile(archive, RAR_EXTRACT, nullptr, nullptr);
-            if (context.error != 0) {
+            if (context.prefixReached) {
+                result = static_cast<jlong>(context.extracted);
+            } else if (context.error != 0) {
                 result = context.error;
             } else if (processStatus == ERAR_SUCCESS) {
                 result = static_cast<jlong>(context.extracted);
@@ -299,7 +318,7 @@ jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
     if (context.listener != nullptr) env->DeleteGlobalRef(context.listener);
     if (!selected && result == -9) return -9;
     if (result < 0) return result;
-    if (closeStatus != ERAR_SUCCESS) return -3;
+    if (!context.prefixReached && closeStatus != ERAR_SUCCESS) return -3;
     if (::fsync(outputFd) != 0) return -8;
 
     unsigned char digest[SHA256_DIGEST_SIZE];
@@ -330,4 +349,13 @@ Java_com_example_domain_importer_NativeRarExtractor_nativeExtractSqlite(
     jboolean databaseOnly, jbyteArray digestOutput) {
     return extractArchive(env, inputFd, outputFd, progressListener,
                           databaseOnly == JNI_TRUE, digestOutput);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_example_domain_importer_NativeRarExtractor_nativeExtractSqlitePrefix(
+    JNIEnv* env, jobject, jint inputFd, jint outputFd, jbyteArray digestOutput,
+    jlong maxOutputBytes) {
+    if (maxOutputBytes <= 0) return -1;
+    return extractArchive(env, inputFd, outputFd, nullptr, true, digestOutput,
+                          static_cast<uint64_t>(maxOutputBytes));
 }
