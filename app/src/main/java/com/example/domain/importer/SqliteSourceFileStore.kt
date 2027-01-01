@@ -199,7 +199,9 @@ class SqliteSourceFileStore(
                             "مساحة التخزين غير كافية لحجز حجم قاعدة البيانات بعد فك ZIP."
                         }
                         if (!nativePreferred) {
-                            NativeZipExtractor.reserveOutput(output.fd, expectedUncompressedSize)
+                            ParcelFileDescriptor.dup(output.fd).use { target ->
+                                NativeZipExtractor.reserveOutput(target.fd, expectedUncompressedSize)
+                            }
                         }
                     }
                     fun resetPartialOutput() {
