@@ -517,6 +517,12 @@ class ExternalSqliteSourceRepository(
         val sourceName: String
     )
 
+    data class ComprehensiveSearchMatch(
+        val sourceId: Long,
+        val sourceName: String,
+        val indexed: ExternalSqliteExplorerRepository.IndexedRecordDetails
+    )
+
     /**
      * Search enabled external sources by exact phone variants through original native indexes only.
      */
@@ -664,6 +670,78 @@ class ExternalSqliteSourceRepository(
             }
         }
         return matches.distinctBy { "${it.sourceName}|${it.name}" }
+    }
+
+    /**
+     * Searches only full relational sources registered with the read-only marker.
+     * All candidates are found via original leading indexes and then expanded through
+     * indexed relationship keys; an unindexed column is never scanned as a fallback.
+     */
+    suspend fun searchEnabledRelationalRecords(
+        queries: List<String>,
+        isPhoneQuery: Boolean,
+        exactOnly: Boolean = false,
+        limit: Int = 24
+    ): List<ComprehensiveSearchMatch> = withContext(Dispatchers.IO) {
+        require(limit in 1..100)
+        val distinctQueries = queries.map(String::trim).filter(String::isNotEmpty).distinct()
+        if (distinctQueries.isEmpty()) return@withContext emptyList()
+
+        val result = mutableListOf<ComprehensiveSearchMatch>()
+        val mode = if (isPhoneQuery) {
+            ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_PHONE
+        } else {
+            ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_NAME
+        }
+        dao.getEnabled().asSequence()
+            .filter { it.tableName == ALL_TABLES_READ_ONLY_MARKER }
+            .forEach { source ->
+                currentCoroutineContext().ensureActive()
+                if (result.size >= limit) return@forEach
+                val file = File(source.filePath)
+                if (!file.isFile || !file.canRead()) return@forEach
+
+                val passphrase = unlockedPassphrases[source.id] ?: if (source.encrypted) {
+                    runCatching { credentialStore.read(source.id) }.getOrNull()
+                        ?.also { unlockedPassphrases[source.id] = it }
+                } else {
+                    null
+                }
+                if (source.encrypted && passphrase.isNullOrEmpty()) return@forEach
+
+                try {
+                    val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
+                    for (query in distinctQueries) {
+                        currentCoroutineContext().ensureActive()
+                        if (result.size >= limit) break
+                        val indexed = ExternalSqliteExplorerRepository.searchIndexedDetails(
+                            source = source,
+                            schema = schema,
+                            query = query,
+                            passphrase = passphrase,
+                            limit = (limit - result.size).coerceIn(1, 100),
+                            detailLimit = (limit - result.size).coerceIn(1, 12),
+                            mode = mode,
+                            exactOnly = exactOnly
+                        )
+                        indexed.forEach { match ->
+                            result += ComprehensiveSearchMatch(
+                                sourceId = source.id,
+                                sourceName = source.displayName,
+                                indexed = match
+                            )
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Unavailable/locked sources are skipped. Never degrade to a source scan.
+                }
+            }
+
+        result.distinctBy {
+            "${it.sourceId}|${it.indexed.hit.table}|${it.indexed.hit.rowId}"
+        }.take(limit)
     }
 
     /**
