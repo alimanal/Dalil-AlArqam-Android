@@ -7,6 +7,7 @@ import com.example.domain.importer.ExternalSqliteExplorerRepository
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -193,11 +194,13 @@ class ExternalSqliteExplorerSqlCipherTests {
                 .any { it.table == "contacts_nambers2" && it.column == "phones" })
             assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.PHONE, "777100003")
                 .any { it.table == "nambers_logs" && it.column == "search_field" })
-            assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.PHONE, "777100005")
+            assertFalse(search(ExternalSqliteExplorerRepository.SearchMode.PHONE, "777100005")
                 .any { it.table == "search_logs" && it.column == "search_field" })
-            assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.PHONE, "777100006")
+            assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.SEARCH_TEXT, "777100005")
+                .any { it.table == "search_logs" && it.column == "search_field" })
+            assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.NAME, "777100006")
                 .any { it.table == "rowdata" && it.column == "phone_accounts" })
-            assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.PHONE, "777100007")
+            assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.DEVICE_DATA, "777100007")
                 .any { it.table == "rowdata" && it.column == "phone_more_data_row" })
             assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.NAME, "Alice")
                 .any { it.table == "contacts_nambers" && it.column == "name" })

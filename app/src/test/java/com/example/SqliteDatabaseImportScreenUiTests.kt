@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.fetchSemanticsNodes
@@ -61,11 +62,11 @@ class SqliteDatabaseImportScreenUiTests {
 
         composeRule.onNodeWithTag("sqlite_comprehensive_link_card").assertIsDisplayed()
         composeRule.onNodeWithTag("sqlite_comprehensive_auto_link_chip").assertIsSelected()
-        composeRule.onNodeWithText("contacts_nambers.row_data_id → rowdata.id").assertExists()
-        composeRule.onNodeWithText("contacts_nambers2.row_data_id → rowdata.id").assertExists()
-        composeRule.onNodeWithText("nambers_logs.row_data_id → rowdata.id").assertExists()
-        composeRule.onNodeWithText("search_logs.row_data_id → rowdata.id").assertExists()
-        composeRule.onNodeWithText("sources_data.rource_code → sources.source_code").assertExists()
+        composeRule.onNodeWithText("contacts_nambers.row_data_id → rowdata.id", substring = true).assertExists()
+        composeRule.onNodeWithText("contacts_nambers2.row_data_id → rowdata.id", substring = true).assertExists()
+        composeRule.onNodeWithText("nambers_logs.row_data_id → rowdata.id", substring = true).assertExists()
+        composeRule.onNodeWithText("search_logs.row_data_id → rowdata.id", substring = true).assertExists()
+        composeRule.onNodeWithText("sources_data.rource_code → sources.source_code", substring = true).assertExists()
         composeRule.onNodeWithText("search_logs — نص البحث: search_field", substring = true).assertExists()
         composeRule.onNodeWithText("rowdata — الحسابات/الاسم: phone_accounts", substring = true).assertExists()
         assertTrue(

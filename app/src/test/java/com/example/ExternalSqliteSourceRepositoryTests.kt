@@ -26,6 +26,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import com.example.domain.normalization.PhoneNormalizer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -336,6 +337,62 @@ class ExternalSqliteSourceRepositoryTests {
             sourceFile.delete()
         }
     }
+    @Test
+    fun comprehensiveRegistrationRemainsReadOnlyWithoutContactMappingsOrPhoneIndexes() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "explorer-only-registration.db")
+        sourceFile.delete()
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+            db.execSQL("CREATE TABLE contacts(id INTEGER PRIMARY KEY, phones TEXT, name TEXT)")
+            db.execSQL("CREATE INDEX idx_contacts_phones ON contacts(phones)")
+            db.execSQL("INSERT INTO contacts VALUES(1, '777123456', 'Test Person')")
+            db.execSQL("CREATE TABLE metadata(row_data_id INTEGER, payload TEXT)")
+            db.execSQL("CREATE INDEX idx_metadata_row_data ON metadata(row_data_id)")
+            db.execSQL("INSERT INTO metadata VALUES(1, 'linked payload')")
+        }
+        val originalHash = sha256(sourceFile)
+        val originalSize = sourceFile.length()
+        val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val repository = ExternalSqliteSourceRepository(
+                context.contentResolver,
+                room,
+                context,
+                File(context.cacheDir, "explorer-only-registration-store").apply { mkdirs() }
+            )
+            val registration = repository.registerExplorerOnlyStagedFile(
+                stagedFile = sourceFile,
+                contentHash = originalHash,
+                sizeBytes = originalSize,
+                displayName = sourceFile.name
+            )
+            val saved = room.externalSqliteSourceDao().getById(registration.source.id)!!
+            assertEquals(ExternalSqliteSourceRepository.ALL_TABLES_READ_ONLY_MARKER, saved.tableName)
+            assertTrue(saved.nameColumn.isEmpty())
+            assertTrue(saved.phoneColumn.isEmpty())
+            assertEquals("[]", saved.phoneColumnsJson)
+            assertEquals("NOT_REQUIRED", saved.indexingState)
+            assertEquals("NOT_REQUIRED", saved.nameIndexState)
+            assertTrue(repository.getMappingConfigs(saved.id).isEmpty())
+
+            repository.prepareSource(saved.id)
+            repository.refreshSourceStatistics(saved.id)
+            assertEquals("NOT_REQUIRED", room.externalSqliteSourceDao().getById(saved.id)!!.indexingState)
+            assertEquals("NOT_REQUIRED", room.externalSqliteSourceDao().getById(saved.id)!!.statisticsState)
+            assertTrue(repository.lookupEnabledExactPhone(listOf("777123456")).isEmpty())
+
+            val schema = com.example.domain.importer.ExternalSqliteExplorerRepository.inspect(saved)
+            assertEquals(setOf("contacts", "metadata"), schema.tables.map { it.name }.toSet())
+            assertEquals(originalSize, sourceFile.length())
+            assertEquals(originalHash, sha256(sourceFile))
+        } finally {
+            room.close()
+            sourceFile.delete()
+        }
+    }
+
     @Test
     fun actualExternalPreviewMapsOnlyTwoHundredRowsFromTenThousandRowDatabase() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
