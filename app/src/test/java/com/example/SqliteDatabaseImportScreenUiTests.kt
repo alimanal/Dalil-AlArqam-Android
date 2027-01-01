@@ -118,8 +118,8 @@ class SqliteDatabaseImportScreenUiTests {
             }
         }
 
-        assertTrue(assertFalse(runCatching { composeRule.onNodeWithText("id").assertIsDisplayed() }.isSuccess))
-        assertTrue(assertFalse(runCatching { composeRule.onNodeWithText("owner_id").assertIsDisplayed() }.isSuccess))
+        assertFalse(runCatching { composeRule.onNodeWithText("id").assertIsDisplayed() }.isSuccess)
+        assertFalse(runCatching { composeRule.onNodeWithText("owner_id").assertIsDisplayed() }.isSuccess)
         composeRule.onNodeWithText("phones").assertIsSelected()
         composeRule.onNodeWithText("phones").performClick()
 
