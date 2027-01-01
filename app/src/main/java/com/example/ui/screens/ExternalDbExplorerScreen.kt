@@ -1,25 +1,32 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,10 +40,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.domain.importer.ExternalSqliteExplorerRepository
+import com.example.ui.theme.DaleelCorners
+import com.example.ui.theme.DaleelElevation
+import com.example.ui.theme.DaleelSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private enum class ExternalExplorerTab(val title: String) {
+    TABLES("الجداول"),
+    RELATIONSHIPS("العلاقات"),
+    SEARCH("البحث")
+}
+
+/**
+ * Content for the app-level Scaffold/NavHost content slot.
+ *
+ * The root Scaffold already owns the status-bar insets, TopAppBar and navigation layout.
+ * This screen intentionally does not create a second Scaffold or apply status-bar insets,
+ * so its content starts exactly below the shared app bar.
+ */
 @Composable
 fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
     var selectedSource by remember { mutableStateOf<ExternalSqliteSourceEntity?>(null) }
@@ -49,6 +72,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
     var details by remember { mutableStateOf<ExternalSqliteExplorerRepository.RecordDetails?>(null) }
     var searchMode by remember { mutableStateOf(ExternalSqliteExplorerRepository.SearchMode.ALL) }
     var searchModeMenuExpanded by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableStateOf(ExternalExplorerTab.TABLES) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -69,6 +93,18 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
         }
     }
 
+    fun clearSourceSelection() {
+        selectedSource = null
+        schema = null
+        selectedTable = null
+        page = null
+        details = null
+        searchHits = emptyList()
+        searchText = ""
+        selectedTab = ExternalExplorerTab.TABLES
+        error = null
+    }
+
     fun openSource(source: ExternalSqliteSourceEntity) {
         selectedSource = source
         schema = null
@@ -76,8 +112,27 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
         page = null
         searchHits = emptyList()
         details = null
+        searchText = ""
+        selectedTab = ExternalExplorerTab.TABLES
         runTask {
-            schema = ExternalSqliteExplorerRepository.inspect(source, passphrase.takeIf { source.encrypted })
+            schema = ExternalSqliteExplorerRepository.inspect(
+                source,
+                passphrase.takeIf { source.encrypted }
+            )
+        }
+    }
+
+    fun openTable(source: ExternalSqliteSourceEntity, tableName: String) {
+        selectedTab = ExternalExplorerTab.TABLES
+        selectedTable = tableName
+        page = null
+        details = null
+        runTask {
+            page = ExternalSqliteExplorerRepository.firstPage(
+                source,
+                tableName,
+                passphrase.takeIf { source.encrypted }
+            )
         }
     }
 
@@ -88,7 +143,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
         if (source == null || currentSchema == null || query.isEmpty()) {
             searchHits = emptyList()
         } else {
-            // Debounced live lookup keeps typing responsive while all SQL executes off the UI thread.
+            // Debounced indexed lookup keeps typing responsive and leaves SQL off the UI thread.
             delay(250L)
             try {
                 searchHits = ExternalSqliteExplorerRepository.searchIndexed(
@@ -98,6 +153,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                     passphrase.takeIf { source.encrypted },
                     mode = searchMode
                 )
+                error = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -107,257 +163,467 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
     ) {
-        Text(
-            "مستعرض القواعد الخارجية والجداول المرتبطة",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            "قراءة فقط من الملف الخارجي الأصلي؛ لا تُنسخ السجلات إلى قاعدة التطبيق.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
         if (selectedSource == null) {
-            Text("اختر قاعدة مسجلة لعرض مخططها وجداولها:")
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (sources.isEmpty()) {
-                    item {
-                        Text(
-                            "لا توجد قواعد خارجية مسجلة حتى الآن. أضف قاعدة SQLite من شاشة ربط قاعدة البيانات أولاً.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                items(sources, key = { it.id }) { source ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(source.displayName, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${source.fileSizeBytes / (1024L * 1024L)} MB • " +
-                                    if (source.encrypted) "SQLCipher" else "SQLite",
-                                style = MaterialTheme.typography.bodySmall
+            ExplorerSectionHeading(
+                title = "مصادر SQLite المرتبطة",
+                subtitle = "استعرض الجداول والعلاقات من الملف الخارجي الأصلي بوضع القراءة فقط."
+            )
+            if (sources.isEmpty()) {
+                ExplorerMessageCard(
+                    message = "لا توجد قواعد خارجية مسجلة حتى الآن. أضف قاعدة SQLite من شاشة ربط قاعدة البيانات أولاً."
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                ) {
+                    items(sources, key = { it.id }) { source ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large,
+                            elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.low),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
                             )
-                            if (source.encrypted) {
-                                OutlinedTextField(
-                                    value = passphrase,
-                                    onValueChange = { passphrase = it },
-                                    label = { Text("كلمة مرور القاعدة") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(DaleelSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+                            ) {
+                                Text(
+                                    source.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
                                 )
+                                Text(
+                                    "${source.fileSizeBytes / (1024L * 1024L)} MB • " +
+                                        if (source.encrypted) "SQLCipher" else "SQLite",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (source.encrypted) {
+                                    OutlinedTextField(
+                                        value = passphrase,
+                                        onValueChange = { passphrase = it },
+                                        label = { Text("كلمة مرور القاعدة") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                        shape = MaterialTheme.shapes.large
+                                    )
+                                }
+                                Button(
+                                    onClick = { openSource(source) },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("فتح المستعرض")
+                                }
                             }
-                            Button(onClick = { openSource(source) }) { Text("فتح المستعرض") }
                         }
                     }
                 }
             }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = {
-                    selectedSource = null
-                    schema = null
-                    selectedTable = null
-                    page = null
-                    details = null
-                    searchHits = emptyList()
-                }) { Text("اختيار قاعدة أخرى") }
-                Spacer(Modifier.weight(1f))
-                Text(selectedSource?.displayName.orEmpty(), fontWeight = FontWeight.SemiBold)
-            }
-            if (busy) CircularProgressIndicator()
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
-            val currentSchema = schema
             val source = selectedSource
-            if (currentSchema != null && source != null) {
-                OutlinedButton(
-                    onClick = {
-                        runTask {
-                            schema = ExternalSqliteExplorerRepository.inspect(
-                                source, passphrase.takeIf { source.encrypted }
-                            )
-                            selectedTable = null
-                            page = null
-                            details = null
-                            searchHits = emptyList()
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("ربط شامل تلقائي (جميع الجداول والعلاقات)") }
+            val currentSchema = schema
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = { searchModeMenuExpanded = true }) {
-                        Text("نطاق البحث: ${searchMode.title}")
-                    }
-                    DropdownMenu(
-                        expanded = searchModeMenuExpanded,
-                        onDismissRequest = { searchModeMenuExpanded = false }
-                    ) {
-                        ExternalSqliteExplorerRepository.SearchMode.values().forEach { mode ->
-                            DropdownMenuItem(
-                                text = { Text(mode.title) },
-                                onClick = {
-                                    searchMode = mode
-                                    searchModeMenuExpanded = false
-                                }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "${currentSchema.tables.size} جداول • ${currentSchema.relationships.size} روابط",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                OutlinedTextField(
-                    value = searchText,
-                    onValueChange = { searchText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("بحث في الفهارس الأصلية حسب النطاق المختار") },
-                    singleLine = true
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.low),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
-                Button(
-                    onClick = {
-                        runTask {
-                            searchHits = ExternalSqliteExplorerRepository.searchIndexed(
-                                source, currentSchema, searchText,
-                                passphrase.takeIf { source.encrypted }, mode = searchMode
-                            )
-                        }
-                    },
-                    enabled = !busy && searchText.isNotBlank()
-                ) { Text("بحث سريع") }
-
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
                 ) {
-                    item {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "الجداول: ${currentSchema.tables.size} • العلاقات: ${currentSchema.relationships.size}",
+                            source?.displayName.orEmpty(),
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (source?.encrypted == true) "قاعدة مشفرة • SQLCipher" else "قاعدة SQLite خارجية • قراءة فقط",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (selectedTable == null) {
-                        items(currentSchema.tables, key = { it.name }) { table ->
-                            Card(Modifier.fillMaxWidth().then(
-                                if (table.hasRowId) Modifier.clickable {
-                                    selectedTable = table.name
-                                    page = null
-                                    details = null
-                                    runTask {
-                                        page = ExternalSqliteExplorerRepository.firstPage(
-                                            source, table.name, passphrase.takeIf { source.encrypted }
-                                        )
+                    OutlinedButton(
+                        onClick = { clearSourceSelection() },
+                        enabled = !busy
+                    ) {
+                        Text("قاعدة أخرى")
+                    }
+                }
+            }
+
+            if (busy) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            error?.let { message ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    )
+                ) {
+                    Text(
+                        message,
+                        modifier = Modifier.padding(DaleelSpacing.md),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
+            if (currentSchema == null) {
+                if (!busy) {
+                    ExplorerMessageCard(
+                        message = "تعذر تحميل مخطط القاعدة. تحقق من كلمة المرور ثم أعد فتح المصدر."
+                    )
+                }
+            } else if (source != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "${currentSchema.tables.size} جداول",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "${currentSchema.relationships.size} علاقة مكتشفة",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runTask {
+                                schema = ExternalSqliteExplorerRepository.inspect(
+                                    source,
+                                    passphrase.takeIf { source.encrypted }
+                                )
+                                selectedTable = null
+                                page = null
+                                details = null
+                                searchHits = emptyList()
+                                selectedTab = ExternalExplorerTab.TABLES
+                            }
+                        },
+                        enabled = !busy
+                    ) {
+                        Text("إعادة اكتشاف العلاقات")
+                    }
+                }
+
+                TabRow(
+                    selectedTabIndex = selectedTab.ordinal,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    ExternalExplorerTab.values().forEachIndexed { index, tab ->
+                        Tab(
+                            selected = selectedTab == tab,
+                            onClick = { selectedTab = tab },
+                            text = {
+                                Text(
+                                    when (tab) {
+                                        ExternalExplorerTab.TABLES -> "الجداول ${currentSchema.tables.size}"
+                                        ExternalExplorerTab.RELATIONSHIPS -> "العلاقات ${currentSchema.relationships.size}"
+                                        ExternalExplorerTab.SEARCH -> "البحث"
                                     }
-                                } else Modifier
-                            )) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Text(table.name, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "عدد الصفوف التقديري: ${table.estimatedRows?.toString() ?: "غير متاح"} • " +
-                                            "${table.columns.size} أعمدة • ${table.indexedColumns.size} أعمدة مفهرسة",
-                                        style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = DaleelSpacing.xxs)
+                                .then(
+                                    if (index == selectedTab.ordinal) Modifier else Modifier
+                                )
+                        )
+                    }
+                }
+
+                when (selectedTab) {
+                    ExternalExplorerTab.TABLES -> {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(bottom = 104.dp),
+                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            if (selectedTable == null) {
+                                item {
+                                    ExplorerSectionHeading(
+                                        title = "جداول قاعدة البيانات",
+                                        subtitle = "اختر جدولاً لعرض صفوفه وتفاصيل السجلات والارتباطات."
                                     )
-                                    Text(
-                                        table.columns.joinToString { it.name },
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    if (!table.hasRowId) {
-                                        Text(
-                                            "هذا الجدول WITHOUT ROWID؛ تصفح الصفحات المتتابعة غير متاح له.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                    currentSchema.relationships.filter {
+                                }
+                                items(currentSchema.tables, key = { it.name }) { table ->
+                                    val tableRelations = currentSchema.relationships.filter {
                                         it.childTable == table.name || it.parentTable == table.name
-                                    }.forEach { relation ->
-                                        Text(
-                                            "${relation.childTable}.${relation.childColumn} ↔ " +
-                                                "${relation.parentTable}.${relation.parentColumn}" +
-                                                if (relation.inferred) " • مستنتج" else " • FK",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
                                     }
-                                }
-                            }
-                        }
-                    } else {
-                        item {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedButton(onClick = { selectedTable = null; page = null }) {
-                                    Text("قائمة الجداول")
-                                }
-                                Text(selectedTable.orEmpty(), fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        val currentPage = page
-                        currentPage?.rows?.let { rows ->
-                            items(rows, key = { "${it.table}-${it.rowId}" }) { record ->
-                                Card(Modifier.fillMaxWidth().clickable {
-                                    runTask {
-                                        details = ExternalSqliteExplorerRepository.details(
-                                            source, currentSchema, record.table, record.rowId,
-                                            passphrase.takeIf { source.encrypted }
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (table.hasRowId) {
+                                                    Modifier.clickable { openTable(source, table.name) }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                        shape = MaterialTheme.shapes.large,
+                                        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.low),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surface
                                         )
-                                    }
-                                }) {
-                                    Column(Modifier.padding(10.dp)) {
-                                        Text("ROWID: ${record.rowId}", fontWeight = FontWeight.SemiBold)
-                                        record.fields.take(3).forEach { (key, value) ->
-                                            Text("$key: ${value.orEmpty()}", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        Text("عرض السجل والارتباطات", color = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                            }
-                        }
-                        if (currentPage?.hasMore == true && currentPage.nextRowId != null) {
-                            item {
-                                Button(onClick = {
-                                    runTask {
-                                        val next = ExternalSqliteExplorerRepository.nextPage(
-                                            source, selectedTable!!, currentPage.nextRowId,
-                                            passphrase.takeIf { source.encrypted }
-                                        )
-                                        page = currentPage.copy(
-                                            rows = currentPage.rows + next.rows,
-                                            nextRowId = next.nextRowId,
-                                            hasMore = next.hasMore
-                                        )
-                                    }
-                                }, enabled = !busy) { Text("تحميل 100 سجل إضافي") }
-                            }
-                        }
-                        details?.let { recordDetails ->
-                            item {
-                                Card(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text("تفاصيل السجل • ${recordDetails.record.table}", fontWeight = FontWeight.Bold)
-                                        recordDetails.record.fields.forEach { (key, value) ->
-                                            Text("$key: ${value ?: "—"}", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        recordDetails.related.forEach { section ->
-                                            Text(section.title, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                            section.records.forEach { related ->
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(DaleelSpacing.md),
+                                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+                                        ) {
+                                            Text(
+                                                table.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                "عدد الصفوف التقديري: ${table.estimatedRows?.toString() ?: "غير متاح"} • " +
+                                                    "${table.columns.size} أعمدة • ${table.indexedColumns.size} أعمدة مفهرسة",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                table.columns.joinToString { it.name },
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                            if (!table.hasRowId) {
                                                 Text(
-                                                    "ROWID ${related.rowId}: " +
-                                                        related.fields.take(4).joinToString { "${it.first}=${it.second.orEmpty()}" },
-                                                    style = MaterialTheme.typography.bodySmall
+                                                    "هذا الجدول WITHOUT ROWID؛ تصفح الصفحات المتتابعة غير متاح له.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                            tableRelations.forEach { relation ->
+                                                Text(
+                                                    "${relation.childTable}.${relation.childColumn} ↔ " +
+                                                        "${relation.parentTable}.${relation.parentColumn}" +
+                                                        if (relation.inferred) " • مستنتج" else " • FK",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                selectedTable = null
+                                                page = null
+                                                details = null
+                                            }
+                                        ) {
+                                            Text("قائمة الجداول")
+                                        }
+                                        Text(
+                                            selectedTable.orEmpty(),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                val currentPage = page
+                                currentPage?.rows?.let { rows ->
+                                    items(rows, key = { "${it.table}-${it.rowId}" }) { record ->
+                                        Card(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    runTask {
+                                                        details = ExternalSqliteExplorerRepository.details(
+                                                            source,
+                                                            currentSchema,
+                                                            record.table,
+                                                            record.rowId,
+                                                            passphrase.takeIf { source.encrypted }
+                                                        )
+                                                    }
+                                                },
+                                            shape = MaterialTheme.shapes.large,
+                                            elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.low),
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = MaterialTheme.colorScheme.surface
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(DaleelSpacing.md),
+                                                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                                            ) {
+                                                Text(
+                                                    "ROWID: ${record.rowId}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                record.fields.take(3).forEach { (key, value) ->
+                                                    Text(
+                                                        "$key: ${value.orEmpty()}",
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                                Text(
+                                                    "عرض السجل والارتباطات",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (currentPage == null && busy) {
+                                    item {
+                                        ExplorerLoadingCard()
+                                    }
+                                }
+                                if (currentPage?.hasMore == true && currentPage.nextRowId != null) {
+                                    item {
+                                        Button(
+                                            onClick = {
+                                                runTask {
+                                                    val next = ExternalSqliteExplorerRepository.nextPage(
+                                                        source,
+                                                        selectedTable,
+                                                        currentPage.nextRowId,
+                                                        passphrase.takeIf { source.encrypted }
+                                                    )
+                                                    page = currentPage.copy(
+                                                        rows = currentPage.rows + next.rows,
+                                                        nextRowId = next.nextRowId,
+                                                        hasMore = next.hasMore
+                                                    )
+                                                }
+                                            },
+                                            enabled = !busy,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("تحميل 100 سجل إضافي")
+                                        }
+                                    }
+                                }
+                                details?.let { recordDetails ->
+                                    item {
+                                        ExplorerRecordDetailsCard(recordDetails)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ExternalExplorerTab.RELATIONSHIPS -> {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(bottom = 104.dp),
+                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            item {
+                                ExplorerSectionHeading(
+                                    title = "العلاقات المكتشفة",
+                                    subtitle = "العلاقات الخارجية ومفاتيح الربط المكتشفة في المخطط الأصلي."
+                                )
+                            }
+                            if (currentSchema.relationships.isEmpty()) {
+                                item {
+                                    ExplorerMessageCard(
+                                        message = "لم تُكتشف علاقات بين جداول هذه القاعدة. يمكنك استعراض الجداول والبحث في الفهارس الأصلية."
+                                    )
+                                }
+                            } else {
+                                items(
+                                    currentSchema.relationships,
+                                    key = {
+                                        "${it.childTable}.${it.childColumn}-${it.parentTable}.${it.parentColumn}"
+                                    }
+                                ) { relation ->
+                                    val child = currentSchema.tables.firstOrNull {
+                                        it.name == relation.childTable
+                                    }
+                                    val parent = currentSchema.tables.firstOrNull {
+                                        it.name == relation.parentTable
+                                    }
+                                    val target = child?.takeIf { it.hasRowId }
+                                        ?: parent?.takeIf { it.hasRowId }
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (target != null) {
+                                                    Modifier.clickable { openTable(source, target.name) }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                        shape = MaterialTheme.shapes.large,
+                                        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.low),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surface
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(DaleelSpacing.md),
+                                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+                                        ) {
+                                            Text(
+                                                "${relation.childTable}.${relation.childColumn} → " +
+                                                    "${relation.parentTable}.${relation.parentColumn}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                if (relation.inferred) {
+                                                    "علاقة مستنتجة من بنية الأعمدة"
+                                                } else {
+                                                    "مفتاح خارجي (Foreign Key)"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (target != null) {
+                                                Text(
+                                                    "اضغط لفتح جدول ${target.name}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.secondary
                                                 )
                                             }
                                         }
@@ -366,23 +632,251 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                             }
                         }
                     }
-                    if (searchHits.isNotEmpty()) {
-                        item { Text("نتائج البحث المفهرس", fontWeight = FontWeight.Bold) }
-                        items(searchHits, key = { "${it.table}-${it.rowId}-${it.column}" }) { hit ->
-                            OutlinedButton(
+
+                    ExternalExplorerTab.SEARCH -> {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    selectedTable = hit.table
-                                    runTask {
-                                        details = ExternalSqliteExplorerRepository.details(
-                                            source, currentSchema, hit.table, hit.rowId,
-                                            passphrase.takeIf { source.encrypted }
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = { searchModeMenuExpanded = true }) {
+                                    Text("نطاق البحث: ${searchMode.title}")
+                                }
+                                DropdownMenu(
+                                    expanded = searchModeMenuExpanded,
+                                    onDismissRequest = { searchModeMenuExpanded = false }
+                                ) {
+                                    ExternalSqliteExplorerRepository.SearchMode.values().forEach { mode ->
+                                        DropdownMenuItem(
+                                            text = { Text(mode.title) },
+                                            onClick = {
+                                                searchMode = mode
+                                                searchModeMenuExpanded = false
+                                            }
                                         )
                                     }
                                 }
-                            ) { Text("${hit.table} • ${hit.column}: ${hit.value.orEmpty()} • ROWID ${hit.rowId}") }
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "${searchHits.size} نتيجة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedTextField(
+                                value = searchText,
+                                onValueChange = { searchText = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("بحث في الفهارس الأصلية حسب النطاق المختار") },
+                                singleLine = true,
+                                shape = MaterialTheme.shapes.large
+                            )
+                            Button(
+                                onClick = {
+                                    runTask {
+                                        searchHits = ExternalSqliteExplorerRepository.searchIndexed(
+                                            source,
+                                            currentSchema,
+                                            searchText,
+                                            passphrase.takeIf { source.encrypted },
+                                            mode = searchMode
+                                        )
+                                    }
+                                },
+                                enabled = !busy && searchText.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("بحث سريع")
+                            }
+
+                            LazyColumn(
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(bottom = 104.dp),
+                                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+                            ) {
+                                if (searchText.isBlank()) {
+                                    item {
+                                        ExplorerMessageCard(
+                                            message = "اكتب قيمة للبحث في الأعمدة المفهرسة ضمن النطاق المحدد. تتم مطابقة النتائج مع الملف الخارجي الأصلي."
+                                        )
+                                    }
+                                } else if (searchHits.isEmpty() && !busy) {
+                                    item {
+                                        ExplorerMessageCard(
+                                            message = "لا توجد نتائج مطابقة حالياً."
+                                        )
+                                    }
+                                }
+                                items(
+                                    searchHits,
+                                    key = { "${it.table}-${it.rowId}-${it.column}" }
+                                ) { hit ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedTable = hit.table
+                                                page = null
+                                                selectedTab = ExternalExplorerTab.TABLES
+                                                runTask {
+                                                    details = ExternalSqliteExplorerRepository.details(
+                                                        source,
+                                                        currentSchema,
+                                                        hit.table,
+                                                        hit.rowId,
+                                                        passphrase.takeIf { source.encrypted }
+                                                    )
+                                                }
+                                            },
+                                        shape = MaterialTheme.shapes.large,
+                                        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.low),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surface
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(DaleelSpacing.md),
+                                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                                        ) {
+                                            Text(
+                                                "${hit.table} • ${hit.column}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                hit.value.orEmpty(),
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                            Text(
+                                                "ROWID ${hit.rowId} • عرض السجل والارتباطات",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExplorerSectionHeading(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ExplorerMessageCard(message: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Text(
+            message,
+            modifier = Modifier.padding(DaleelSpacing.md),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ExplorerLoadingCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DaleelSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+        ) {
+            CircularProgressIndicator()
+            Text(
+                "جارٍ تحميل سجلات الجدول...",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExplorerRecordDetailsCard(
+    details: ExternalSqliteExplorerRepository.RecordDetails
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.medium),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DaleelSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+        ) {
+            Text(
+                "تفاصيل السجل • ${details.record.table}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            details.record.fields.forEach { (key, value) ->
+                Text(
+                    "$key: ${value ?: "—"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            details.related.forEach { section ->
+                Text(
+                    section.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (section.records.isEmpty()) {
+                    Text(
+                        "لا توجد سجلات مرتبطة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                section.records.forEach { related ->
+                    Text(
+                        "ROWID ${related.rowId}: " +
+                            related.fields.take(4).joinToString { "${it.first}=${it.second.orEmpty()}" },
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         }
