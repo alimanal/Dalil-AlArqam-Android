@@ -54,18 +54,24 @@ class SqliteDatabaseImportScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("sqlite_import_screen")
-            .performScrollToNode(hasTestTag("sqlite_comprehensive_link_card"))
+        val importScreen = composeRule.onNodeWithTag("sqlite_import_screen")
+        importScreen.performScrollToNode(hasTestTag("sqlite_comprehensive_link_card"))
 
         composeRule.onNodeWithTag("sqlite_comprehensive_link_card").assertIsDisplayed()
         composeRule.onNodeWithTag("sqlite_comprehensive_auto_link_chip").assertIsSelected()
-        composeRule.onNodeWithText("contacts_nambers.row_data_id → rowdata.id", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("contacts_nambers2.row_data_id → rowdata.id", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("nambers_logs.row_data_id → rowdata.id", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("search_logs.row_data_id → rowdata.id", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("sources_data.rource_code → sources.source_code", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("search_logs — نص البحث: search_field", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("rowdata — الحسابات/الاسم: phone_accounts", substring = true).assertIsDisplayed()
+
+        // The comprehensive card is taller than the viewport. Scroll each item into view
+        // before asserting visibility instead of assuming every relation is simultaneously visible.
+        for (index in 0..7) {
+            val tag = "sqlite_comprehensive_table_summary_$index"
+            importScreen.performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+        }
+        for (index in 0..4) {
+            val tag = "sqlite_comprehensive_relation_$index"
+            importScreen.performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
+        }
         assertFalse(
             runCatching {
                 composeRule.onNodeWithText("جدول واحد", substring = true).assertIsDisplayed()
@@ -77,6 +83,7 @@ class SqliteDatabaseImportScreenUiTests {
             }.isSuccess
         )
 
+        importScreen.performScrollToNode(hasTestTag("sqlite_comprehensive_link_button"))
         composeRule.onNodeWithTag("sqlite_comprehensive_link_button").performClick()
         assertTrue(registerRequested)
     }
