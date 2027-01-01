@@ -48,8 +48,8 @@ class ExternalSqliteExplorerSqlCipherTests {
                 encrypted = true
             )
             val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
-            assertEquals(1, schema.tables.first { it.name == "companys_numbers" }.columns.first { it.name == "number" }.primaryKeyOrder)
-            assertEquals(1, schema.tables.first { it.name == "sources" }.columns.first { it.name == "source_code" }.primaryKeyOrder)
+            assertEquals(1, schema.tables.first { it.name == "people" }.columns.first { it.name == "person_id" }.primaryKeyOrder)
+            assertEquals(1, schema.tables.first { it.name == "phones" }.columns.first { it.name == "phone_id" }.primaryKeyOrder)
             assertTrue(schema.tables.any { it.name == "phones" })
             assertTrue(schema.relationships.any { it.childTable == "phones" && it.parentTable == "people" })
             val page = ExternalSqliteExplorerRepository.firstPage(source, "people", passphrase)
@@ -156,6 +156,8 @@ class ExternalSqliteExplorerSqlCipherTests {
                 encrypted = true
             )
             val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
+            assertEquals(1, schema.tables.first { it.name == "companys_numbers" }.columns.first { it.name == "number" }.primaryKeyOrder)
+            assertEquals(1, schema.tables.first { it.name == "sources" }.columns.first { it.name == "source_code" }.primaryKeyOrder)
             assertEquals(8, schema.tables.size)
             assertEquals(
                 setOf("companys_numbers", "contacts_nambers", "contacts_nambers2", "nambers_logs", "search_logs", "rowdata", "sources", "sources_data"),
