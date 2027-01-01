@@ -389,9 +389,10 @@ class ExternalSqliteSourceRepository(
                     json.optString(index).takeIf { it.isNotBlank() }
                 }.distinct()
             }.getOrDefault(emptyList())
+            // Defend against mappings saved by older versions that could contain id/_id.
             val phoneColumns = storedPhoneColumns.ifEmpty {
                 if (mode == SqliteJoinMode.SINGLE_TABLE) legacyPhoneColumns else emptyList()
-            }
+            }.filterNot(SqliteDbImporter::isForbiddenPhoneColumnName)
             if (phoneColumns.isEmpty()) return@mapNotNull null
             SqliteMappingConfig(
                 joinMode = mode,
