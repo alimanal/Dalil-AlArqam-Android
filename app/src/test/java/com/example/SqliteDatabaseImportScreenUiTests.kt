@@ -66,11 +66,15 @@ class SqliteDatabaseImportScreenUiTests {
         composeRule.onNodeWithText("sources_data.rource_code → sources.source_code", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("search_logs — نص البحث: search_field", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("rowdata — الحسابات/الاسم: phone_accounts", substring = true).assertIsDisplayed()
-        assertTrue(
-            assertFalse(runCatching { composeRule.onNodeWithText("جدول واحد", substring = true).assertIsDisplayed() }.isSuccess)
+        assertFalse(
+            runCatching {
+                composeRule.onNodeWithText("جدول واحد", substring = true).assertIsDisplayed()
+            }.isSuccess
         )
-        assertTrue(
-            assertFalse(runCatching { composeRule.onNodeWithText("جدولان مرتبطان", substring = true).assertIsDisplayed() }.isSuccess)
+        assertFalse(
+            runCatching {
+                composeRule.onNodeWithText("جدولان مرتبطان", substring = true).assertIsDisplayed()
+            }.isSuccess
         )
 
         composeRule.onNodeWithTag("sqlite_comprehensive_link_button").performClick()
