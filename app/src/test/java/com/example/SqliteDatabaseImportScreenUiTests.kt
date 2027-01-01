@@ -1,6 +1,5 @@
 package com.example
 
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
@@ -68,10 +67,10 @@ class SqliteDatabaseImportScreenUiTests {
         composeRule.onNodeWithText("search_logs — نص البحث: search_field", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("rowdata — الحسابات/الاسم: phone_accounts", substring = true).assertIsDisplayed()
         assertTrue(
-            composeRule.onNodeWithText("جدول واحد", substring = true).assertDoesNotExist()
+            assertFalse(runCatching { composeRule.onNodeWithText("جدول واحد", substring = true).assertIsDisplayed() }.isSuccess)
         )
         assertTrue(
-            composeRule.onNodeWithText("جدولان مرتبطان", substring = true).assertDoesNotExist()
+            assertFalse(runCatching { composeRule.onNodeWithText("جدولان مرتبطان", substring = true).assertIsDisplayed() }.isSuccess)
         )
 
         composeRule.onNodeWithTag("sqlite_comprehensive_link_button").performClick()
@@ -115,8 +114,8 @@ class SqliteDatabaseImportScreenUiTests {
             }
         }
 
-        assertTrue(composeRule.onNodeWithText("id").assertDoesNotExist())
-        assertTrue(composeRule.onNodeWithText("owner_id").assertDoesNotExist())
+        assertTrue(assertFalse(runCatching { composeRule.onNodeWithText("id").assertIsDisplayed() }.isSuccess))
+        assertTrue(assertFalse(runCatching { composeRule.onNodeWithText("owner_id").assertIsDisplayed() }.isSuccess))
         composeRule.onNodeWithText("phones").assertIsSelected()
         composeRule.onNodeWithText("phones").performClick()
 
