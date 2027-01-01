@@ -18,6 +18,17 @@ object NativeZipExtractor {
         return nativeZipDatabaseCentralDirectoryCompressionMethodForTest(inputFd)
     }
 
+    /**
+     * Returns the method only when a valid central directory was parsed.
+     * A missing/invalid EOCD intentionally yields null so libarchive can retain
+     * compatibility with local-header-readable ZIP streams that have trailing data.
+     */
+    fun databaseCompressionMethodFromCentralDirectory(inputFd: Int): Int? {
+        ensureAvailable()
+        return nativeZipDatabaseCentralDirectoryCompressionMethodForTest(inputFd)
+            .takeIf { it >= 0 }
+    }
+
     fun databaseCompressionMethod(inputFd: Int): Int {
         ensureAvailable()
         val method = nativeZipDatabaseCompressionMethod(inputFd)

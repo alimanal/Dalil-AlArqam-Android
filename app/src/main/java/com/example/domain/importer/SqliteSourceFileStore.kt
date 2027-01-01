@@ -179,9 +179,12 @@ class SqliteSourceFileStore(
                             nextSpaceCheckBytes = nextStorageCheck(bytes)
                         }
                     }
-                    val detectedCompressionMethod = runCatching {
-                        NativeZipExtractor.databaseCompressionMethod(source.fd)
-                    }.getOrNull()
+                    // Only trust a method discovered from a structurally valid central
+                    // directory when selecting the native fast path. The local-header
+                    // fallback is diagnostic/compatibility-only; it must not bypass
+                    // libarchive when EOCD is missing or trailing data follows the archive.
+                    val detectedCompressionMethod =
+                        NativeZipExtractor.databaseCompressionMethodFromCentralDirectory(source.fd)
                     val nativePreferred =
                         detectedCompressionMethod == 0 ||
                             detectedCompressionMethod == 8 ||
