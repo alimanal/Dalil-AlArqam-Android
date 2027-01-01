@@ -929,6 +929,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithText("phone_more_data_row: extra device data").assertExists()
         val openRecordButton =
             composeRule.onNodeWithTag("search_open_external_record_77_contacts_nambers_201")
+                .performScrollTo()
                 .assertIsDisplayed()
                 .assertHasClickAction()
         openRecordButton.performClick()
