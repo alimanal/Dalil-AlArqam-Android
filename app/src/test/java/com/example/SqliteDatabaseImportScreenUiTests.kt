@@ -2,10 +2,8 @@ package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.fetchSemanticsNodes
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -69,12 +67,10 @@ class SqliteDatabaseImportScreenUiTests {
         composeRule.onNodeWithText("search_logs — نص البحث: search_field", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("rowdata — الحسابات/الاسم: phone_accounts", substring = true).assertIsDisplayed()
         assertTrue(
-            composeRule.onAllNodesWithText("جدول واحد", substring = true)
-                .fetchSemanticsNodes().isEmpty()
+            composeRule.onNodeWithText("جدول واحد", substring = true).assertDoesNotExist()
         )
         assertTrue(
-            composeRule.onAllNodesWithText("جدولان مرتبطان", substring = true)
-                .fetchSemanticsNodes().isEmpty()
+            composeRule.onNodeWithText("جدولان مرتبطان", substring = true).assertDoesNotExist()
         )
 
         composeRule.onNodeWithTag("sqlite_comprehensive_link_button").performClick()
@@ -118,8 +114,8 @@ class SqliteDatabaseImportScreenUiTests {
             }
         }
 
-        assertTrue(composeRule.onAllNodesWithText("id").fetchSemanticsNodes().isEmpty())
-        assertTrue(composeRule.onAllNodesWithText("owner_id").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onNodeWithText("id").assertDoesNotExist())
+        assertTrue(composeRule.onNodeWithText("owner_id").assertDoesNotExist())
         composeRule.onNodeWithText("phones").assertIsSelected()
         composeRule.onNodeWithText("phones").performClick()
 
