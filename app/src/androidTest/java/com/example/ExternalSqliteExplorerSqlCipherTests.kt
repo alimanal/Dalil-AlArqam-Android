@@ -140,7 +140,7 @@ class ExternalSqliteExplorerSqlCipherTests {
                 db.execSQL("CREATE INDEX idx_source_data_name ON sources_data(name)")
                 db.execSQL("CREATE INDEX idx_source_data_rource_code ON sources_data(rource_code)")
                 db.execSQL("INSERT INTO sources_data VALUES(401,'777100004','Carol','SRC-001','2026-01-07','linked note')")
-                db.execSQL("CREATE TABLE android_metadata(locale TEXT)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS android_metadata(locale TEXT)")
                 db.execSQL("CREATE TABLE room_master_table(id INTEGER PRIMARY KEY, identity_hash TEXT)")
             }
 
