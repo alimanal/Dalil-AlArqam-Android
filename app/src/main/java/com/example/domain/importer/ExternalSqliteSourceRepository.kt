@@ -523,6 +523,12 @@ class ExternalSqliteSourceRepository(
         val indexed: ExternalSqliteExplorerRepository.IndexedRecordDetails
     )
 
+    data class ExplorerRecordSnapshot(
+        val source: ExternalSqliteSourceEntity,
+        val schema: ExternalSqliteExplorerRepository.Schema,
+        val details: ExternalSqliteExplorerRepository.RecordDetails
+    )
+
     /**
      * Search enabled external sources by exact phone variants through original native indexes only.
      */
@@ -684,7 +690,7 @@ class ExternalSqliteSourceRepository(
         limit: Int = 24
     ): List<ComprehensiveSearchMatch> = withContext(Dispatchers.IO) {
         require(limit in 1..100)
-        val distinctQueries = queries.map(String::trim).filter(String::isNotEmpty).distinct()
+        val distinctQueries = queries.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (distinctQueries.isEmpty()) return@withContext emptyList()
 
         val result = mutableListOf<ComprehensiveSearchMatch>()
@@ -693,55 +699,81 @@ class ExternalSqliteSourceRepository(
         } else {
             ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_NAME
         }
-        dao.getEnabled().asSequence()
-            .filter { it.tableName == ALL_TABLES_READ_ONLY_MARKER }
-            .forEach { source ->
-                currentCoroutineContext().ensureActive()
-                if (result.size >= limit) return@forEach
-                val file = File(source.filePath)
-                if (!file.isFile || !file.canRead()) return@forEach
+        dao.getEnabled().forEach { source ->
+            currentCoroutineContext().ensureActive()
+            val remaining = limit - result.size
+            if (remaining <= 0) return@forEach
+            if (source.tableName != ALL_TABLES_READ_ONLY_MARKER) return@forEach
 
-                val passphrase = unlockedPassphrases[source.id] ?: if (source.encrypted) {
-                    runCatching { credentialStore.read(source.id) }.getOrNull()
-                        ?.also { unlockedPassphrases[source.id] = it }
-                } else {
-                    null
-                }
-                if (source.encrypted && passphrase.isNullOrEmpty()) return@forEach
+            val file = File(source.filePath)
+            if (!file.isFile || !file.canRead()) return@forEach
+            val passphrase = resolveReadOnlyPassphrase(source)
+            if (source.encrypted && passphrase.isNullOrEmpty()) return@forEach
 
-                try {
-                    val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
-                    for (query in distinctQueries) {
-                        currentCoroutineContext().ensureActive()
-                        if (result.size >= limit) break
-                        val indexed = ExternalSqliteExplorerRepository.searchIndexedDetails(
-                            source = source,
-                            schema = schema,
-                            query = query,
-                            passphrase = passphrase,
-                            limit = (limit - result.size).coerceIn(1, 100),
-                            detailLimit = (limit - result.size).coerceIn(1, 12),
-                            mode = mode,
-                            exactOnly = exactOnly
-                        )
-                        indexed.forEach { match ->
-                            result += ComprehensiveSearchMatch(
-                                sourceId = source.id,
-                                sourceName = source.displayName,
-                                indexed = match
-                            )
-                        }
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    // Unavailable/locked sources are skipped. Never degrade to a source scan.
+            try {
+                val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
+                val indexed = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+                    source = source,
+                    schema = schema,
+                    queries = distinctQueries,
+                    passphrase = passphrase,
+                    limit = remaining.coerceAtMost(100),
+                    detailLimit = remaining.coerceAtMost(8),
+                    maxRelatedRecords = 120,
+                    mode = mode,
+                    exactOnly = exactOnly
+                )
+                indexed.forEach { match ->
+                    result += ComprehensiveSearchMatch(
+                        sourceId = source.id,
+                        sourceName = source.displayName,
+                        indexed = match
+                    )
                 }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Locked or unavailable sources are skipped. Never degrade to a table scan.
             }
+        }
 
         result.distinctBy {
             "${it.sourceId}|${it.indexed.hit.table}|${it.indexed.hit.rowId}"
         }.take(limit)
+    }
+
+    /**
+     * Loads a selected result without exposing its SQLCipher passphrase to the UI. The
+     * credential remains in the repository's memory/Keystore boundary.
+     */
+    suspend fun loadExplorerRecord(
+        sourceId: Long,
+        table: String,
+        rowId: Long
+    ): ExplorerRecordSnapshot = withContext(Dispatchers.IO) {
+        val source = dao.getById(sourceId)
+            ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        require(source.enabled) { "قاعدة البيانات الخارجية معطّلة." }
+        require(source.tableName == ALL_TABLES_READ_ONLY_MARKER) {
+            "هذا المصدر ليس قاعدة شاملة مرتبطة."
+        }
+        val file = File(source.filePath)
+        require(file.isFile && file.canRead()) { "ملف قاعدة البيانات الخارجية غير موجود أو غير قابل للقراءة." }
+        val passphrase = resolveReadOnlyPassphrase(source)
+        if (source.encrypted && passphrase.isNullOrEmpty()) {
+            throw ExternalSqliteCredentialRequiredException("قاعدة البيانات مشفرة ومقفلة. افتحها من إدارة المصادر أولاً.")
+        }
+        val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
+        val details = ExternalSqliteExplorerRepository.details(source, schema, table, rowId, passphrase)
+        ExplorerRecordSnapshot(source, schema, details)
+    }
+
+    private fun resolveReadOnlyPassphrase(source: ExternalSqliteSourceEntity): String? {
+        unlockedPassphrases[source.id]?.let { return it }
+        if (!source.encrypted) return null
+        return runCatching { credentialStore.read(source.id) }
+            .getOrNull()
+            ?.also { unlockedPassphrases[source.id] = it }
     }
 
     /**
