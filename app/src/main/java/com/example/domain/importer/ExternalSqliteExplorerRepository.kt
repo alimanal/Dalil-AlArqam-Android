@@ -9,12 +9,17 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.ArrayDeque
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Read-only explorer for registered external SQLite/SQLCipher files. It never writes to
  * the source and never maps source rows into the application's Room database.
  */
 object ExternalSqliteExplorerRepository {
+    private val schemaCache = ConcurrentHashMap<String, Schema>()
+
+    data class RecordTarget(val sourceId: Long, val table: String, val rowId: Long)
+
     enum class SearchMode(val title: String) {
         ALL("شامل • جميع الجداول"),
         PHONE("رقم الهاتف"),
@@ -305,7 +310,10 @@ object ExternalSqliteExplorerRepository {
 
     suspend fun inspect(source: ExternalSqliteSourceEntity, passphrase: String? = null): Schema =
         withContext(Dispatchers.IO) {
-            withHandle(source, passphrase) { db ->
+            val cacheKey = "${source.contentHash}|${source.encrypted}"
+            schemaCache[cacheKey]?.let { return@withContext it }
+            // Registered source content is immutable; cache metadata, never source records.
+            val inspected = withHandle(source, passphrase) { db ->
                 val tableDefinitions = mutableListOf<Pair<String, String>>()
                 db.query(
                     "SELECT name, COALESCE(sql, '') FROM sqlite_master " +
@@ -434,6 +442,7 @@ object ExternalSqliteExplorerRepository {
                 }
                 Schema(tables, withKnownLogRelationships(tables, relationships))
             }
+            schemaCache.putIfAbsent(cacheKey, inspected) ?: inspected
         }
 
     suspend fun firstPage(
@@ -515,6 +524,58 @@ object ExternalSqliteExplorerRepository {
                         IndexedRecordDetails(
                             hit = hit,
                             details = detailsWithHandle(db, schema, hit.table, hit.rowId)
+                        )
+                    }.getOrNull()
+                }
+        }
+    }
+
+    /**
+     * Batch variant for main search: one read-only connection per source for every phone
+     * normalization variant, then bounded record expansion through leading native indexes.
+     */
+    suspend fun searchIndexedDetailsBatch(
+        source: ExternalSqliteSourceEntity,
+        schema: Schema,
+        queries: List<String>,
+        passphrase: String? = null,
+        limit: Int = SEARCH_LIMIT,
+        detailLimit: Int = 8,
+        maxRelatedRecords: Int = 120,
+        mode: SearchMode = SearchMode.ALL,
+        exactOnly: Boolean = false
+    ): List<IndexedRecordDetails> = withContext(Dispatchers.IO) {
+        require(limit in 1..500)
+        require(detailLimit in 1..24)
+        require(maxRelatedRecords in 1..MAX_RELATED_RECORDS)
+        val terms = queries.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (terms.isEmpty()) return@withContext emptyList()
+        withHandle(source, passphrase) { db ->
+            val hits = mutableListOf<SearchHit>()
+            for (term in terms) {
+                if (hits.size >= limit) break
+                hits += searchIndexedWithHandle(
+                    db = db,
+                    schema = schema,
+                    term = term,
+                    limit = limit - hits.size,
+                    mode = mode,
+                    exactOnly = exactOnly
+                )
+            }
+            hits.distinctBy { it.table to it.rowId }
+                .take(detailLimit)
+                .mapNotNull { hit ->
+                    runCatching {
+                        IndexedRecordDetails(
+                            hit = hit,
+                            details = detailsWithHandle(
+                                db = db,
+                                schema = schema,
+                                table = hit.table,
+                                rowId = hit.rowId,
+                                maxRelatedRecords = maxRelatedRecords
+                            )
                         )
                     }.getOrNull()
                 }
@@ -632,7 +693,8 @@ object ExternalSqliteExplorerRepository {
         db: ReadOnlyHandle,
         schema: Schema,
         table: String,
-        rowId: Long
+        rowId: Long,
+        maxRelatedRecords: Int = MAX_RELATED_RECORDS
     ): RecordDetails {
         val selectedTable = schema.tables.firstOrNull { it.name == table }
             ?: throw IllegalArgumentException("الجدول المحدد غير موجود في مخطط المصدر.")
@@ -652,7 +714,7 @@ object ExternalSqliteExplorerRepository {
         visited.add(table to rowId)
         var relatedCount = 0
 
-        while (queue.isNotEmpty() && relatedCount < MAX_RELATED_RECORDS) {
+        while (queue.isNotEmpty() && relatedCount < maxRelatedRecords) {
             val (current, depth) = queue.removeFirst()
             if (depth >= MAX_RELATED_DEPTH) continue
             val fieldMap = current.fields.toMap()
@@ -683,14 +745,10 @@ object ExternalSqliteExplorerRepository {
                 // tap into a full scan of a multi-gigabyte external table.
                 val relatedRowIdColumn = relatedInfo.rowIdColumn ?: continue
                 val indexedLookup = lookupColumn in relatedInfo.indexedColumns
-                // The source-code catalog is a small dictionary table in the supported
-                // logsdb layout; allow its parent lookup even if the export omitted an index.
-                val smallSourceCatalogLookup =
-                    relatedTable.equals("sources", ignoreCase = true) &&
-                        current.table.equals("sources_data", ignoreCase = true)
-                if (!indexedLookup && !smallSourceCatalogLookup) continue
+                // Every relationship hop requires an original leading index. No table scans.
+                if (!indexedLookup) continue
                 val key = "$heading • ${current.table}#${current.rowId}"
-                val remaining = (MAX_RELATED_RECORDS - relatedCount).coerceAtLeast(0)
+                val remaining = (maxRelatedRecords - relatedCount).coerceAtLeast(0)
                 if (remaining == 0) break
                 val records = queryRecords(
                     db,
