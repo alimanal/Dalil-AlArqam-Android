@@ -1229,10 +1229,8 @@ object SqliteDbImporter {
 
         cols.forEachIndexed { idx, col ->
             val lowerCol = col.name.lowercase()
-            val isJoinIdCol = col.isPrimaryKey ||
-                col.name in fkColumns ||
-                lowerCol == "id" ||
-                lowerCol.endsWith("_id")
+            val isJoinIdCol = col.name in fkColumns ||
+                isForbiddenPhoneColumnName(col.name)
             if (isJoinIdCol) return@forEachIndexed
 
             val values = samples.mapNotNull { it.getOrNull(idx)?.takeIf { v -> v.isNotBlank() } }

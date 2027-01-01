@@ -47,6 +47,35 @@ class SqliteAutomaticPhoneColumnSafetyTests {
     }
 
     @Test
+    fun namedNumberPrimaryKeyRemainsAValidPhoneColumn() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val file = File(context.cacheDir, "sqlite-number-primary-key-phone.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE companys_numbers(number TEXT PRIMARY KEY, names TEXT, sim_numbers TEXT)"
+                )
+                db.execSQL(
+                    "INSERT INTO companys_numbers(number, names, sim_numbers) " +
+                        "VALUES('777900001', 'Alice', '777900002')"
+                )
+            }
+
+            val tables = SqliteDbImporter.inspectDatabase(file)
+            val companyTable = tables.single { it.name == "companys_numbers" }
+            assertEquals(1, companyTable.columns.single { it.name == "number" }.primaryKeyPosition)
+            assertTrue(companyTable.suggestedPhoneCols.contains("number"))
+            assertTrue(companyTable.suggestedPhoneCols.contains("sim_numbers"))
+            val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
+            assertEquals(listOf("number", "sim_numbers"), mapping.phoneColumns)
+            assertFalse(mapping.phoneColumns.any(SqliteDbImporter::isForbiddenPhoneColumnName))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun autoSuggestAndValidatedQueryRejectManuallySuppliedIdentifierPhoneColumns() {
         val table = SqliteTableInfo(
             name = "contacts",
