@@ -294,6 +294,51 @@ class NativeRarExtractorInstrumentationTests {
         }
     }
 
+
+    @Test
+    fun stageZipStreamsStandardZipFromNonSeekableSafDescriptor() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "libarchive-pipe-" + System.nanoTime()).apply { mkdirs() }
+        val archive = File(root, "pipe-source.zip")
+        val expected = ByteArray(384 * 1024) { (it * 13 % 251).toByte() }
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("pipe-source.db"))
+            zip.write(expected)
+            zip.closeEntry()
+        }
+        val archiveBytes = archive.readBytes()
+        var pipeWriter: Thread? = null
+        val store = SqliteSourceFileStore(
+            context.contentResolver,
+            context.filesDir,
+            context,
+            openReadDescriptor = {
+                val pipe = ParcelFileDescriptor.createPipe()
+                pipeWriter = Thread({
+                    ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { output ->
+                        output.write(archiveBytes)
+                    }
+                }, "daleel-test-zip-pipe-writer").also { it.start() }
+                pipe[0]
+            }
+        )
+        try {
+            val staged = store.stage(Uri.fromFile(archive))
+            try {
+                assertEquals(expected.size.toLong(), staged.sizeBytes)
+                assertEquals(sha256(expected), staged.sha256)
+                assertTrue(expected.contentEquals(staged.file.readBytes()))
+            } finally {
+                store.delete(staged.file)
+            }
+            pipeWriter?.join(10_000L)
+            assertTrue("ZIP pipe producer must finish.", pipeWriter?.isAlive != true)
+        } finally {
+            pipeWriter?.interrupt()
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun extractsZip64StoredSqliteDatabaseThroughNativeArchiveReader() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

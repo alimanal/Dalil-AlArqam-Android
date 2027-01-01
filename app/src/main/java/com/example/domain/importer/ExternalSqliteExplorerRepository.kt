@@ -30,32 +30,34 @@ object ExternalSqliteExplorerRepository {
                 ALL -> true
                 PHONE -> when (table) {
                     "companys_numbers" -> column in setOf("number", "sim_numbers")
-                    "contacts_numbers", "contacts_nambers2" -> column == "phones"
-                    "numbers_logs" -> column == "search_field"
+                    "contacts_nambers", "contacts_nambers2" -> column == "phones"
+                    "nambers_logs", "search_logs" -> column == "search_field"
+                    "rowdata" -> column in setOf("phone_accounts", "phone_more_data_row")
                     "sources_data" -> column == "number"
                     else -> false
                 }
                 NAME -> when (table) {
                     "companys_numbers" -> column == "names"
-                    "contacts_numbers", "contacts_nambers2" -> column == "name"
+                    "contacts_nambers", "contacts_nambers2" -> column == "name"
                     "sources_data" -> column == "name"
+                    "sources" -> column == "source"
                     else -> false
                 }
                 IMEI_SERIAL -> when (table) {
                     "companys_numbers" -> column == "imei_number"
                     "rowdata" -> column in setOf("phone_serial", "sim_imei")
-                    "contacts_numbers", "contacts_nambers2" ->
+                    "contacts_nambers", "contacts_nambers2" ->
                         column in setOf("sim_imei", "phone_serial")
-                    "numbers_logs", "search_logs" ->
+                    "nambers_logs", "search_logs" ->
                         column in setOf("sim_imei", "phone_serial")
                     else -> false
                 }
                 IMSI_SIM -> when (table) {
                     "companys_numbers" -> column == "imsi_number"
                     "rowdata" -> column == "sim"
-                    "contacts_numbers", "contacts_nambers2" ->
+                    "contacts_nambers", "contacts_nambers2" ->
                         column in setOf("imsi", "sim")
-                    "numbers_logs", "search_logs" -> column in setOf("imsi", "sim")
+                    "nambers_logs", "search_logs" -> column in setOf("imsi", "sim")
                     else -> false
                 }
                 CARD_NUMBER -> table == "companys_numbers" && column == "card_number"
@@ -164,7 +166,7 @@ object ExternalSqliteExplorerRepository {
             database.rawQuery(
                 "SELECT name, COALESCE(sql, '') FROM sqlite_master " +
                     "WHERE type='table' AND name NOT LIKE 'sqlite_%' " +
-                    "AND name <> 'android_metadata' ORDER BY name",
+                    "AND name NOT IN ('android_metadata', 'room_master_table') ORDER BY name",
                 null
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -273,7 +275,7 @@ object ExternalSqliteExplorerRepository {
                 db.query(
                     "SELECT name, COALESCE(sql, '') FROM sqlite_master " +
                         "WHERE type='table' AND name NOT LIKE 'sqlite_%' " +
-                    "AND name <> 'android_metadata' ORDER BY name",
+                    "AND name NOT IN ('android_metadata', 'room_master_table') ORDER BY name",
                     null
                 ).use { cursor ->
                     while (cursor.moveToNext()) {
@@ -692,9 +694,9 @@ object ExternalSqliteExplorerRepository {
                 )
             }
         }
-        add("contacts_numbers", "row_data_id", "rowdata", "id")
+        add("contacts_nambers", "row_data_id", "rowdata", "id")
         add("contacts_nambers2", "row_data_id", "rowdata", "id")
-        add("numbers_logs", "row_data_id", "rowdata", "id")
+        add("nambers_logs", "row_data_id", "rowdata", "id")
         add("search_logs", "row_data_id", "rowdata", "id")
         add("sources_data", "rource_code", "sources", "source_code")
         return result

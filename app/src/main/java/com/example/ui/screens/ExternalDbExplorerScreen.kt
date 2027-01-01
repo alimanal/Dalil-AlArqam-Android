@@ -189,7 +189,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                     },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("اكتشاف وربط جميع الجداول والعلاقات تلقائياً") }
+                ) { Text("ربط شامل تلقائي (جميع الجداول والعلاقات)") }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
