@@ -520,7 +520,11 @@ fun ManageSourcesScreen(
                                     else -> ""
                                 }
                                 Text(
-                                    "${source.tableName} • ${source.phoneColumn} • ${source.fileSizeBytes / (1024L * 1024L)} MB$archiveLabel",
+                                    (if (source.phoneColumn.isBlank()) {
+                                        "ربط شامل لجميع الجداول • قراءة فقط"
+                                    } else {
+                                        "${source.tableName} • ${source.phoneColumn}"
+                                    }) + " • ${source.fileSizeBytes / (1024L * 1024L)} MB$archiveLabel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -528,6 +532,7 @@ fun ManageSourcesScreen(
                             Switch(checked = source.enabled, onCheckedChange = { onToggleExternalSource(source.id, it) })
                         }
                         val phoneIndexLabel = when (source.indexingState) {
+                            "NOT_REQUIRED" -> "غير مطلوب • مستكشف شامل للقراءة فقط"
                             "READY", "AUXILIARY_READY" -> "جاهز"
                             "INDEX_REQUIRED" -> "يتطلب بناء فهرس"
                             "AUXILIARY_INDEXING" -> "جارٍ البناء"
@@ -545,6 +550,7 @@ fun ManageSourcesScreen(
                             } else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         val nameIndexLabel = when (source.nameIndexState) {
+                            "NOT_REQUIRED" -> "غير مطلوب"
                             "PENDING" -> "بانتظار البدء"
                             "REQUESTED" -> "مطلوب"
                             "BUILDING" -> "جارٍ البناء"

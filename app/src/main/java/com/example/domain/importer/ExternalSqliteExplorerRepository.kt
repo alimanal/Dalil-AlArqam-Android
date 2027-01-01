@@ -21,7 +21,9 @@ object ExternalSqliteExplorerRepository {
         NAME("الاسم"),
         IMEI_SERIAL("IMEI / Serial"),
         IMSI_SIM("IMSI / SIM"),
-        CARD_NUMBER("رقم البطاقة");
+        CARD_NUMBER("رقم البطاقة"),
+        SEARCH_TEXT("نص البحث"),
+        DEVICE_DATA("بيانات الجهاز الإضافية");
 
         fun includes(tableName: String, columnName: String): Boolean {
             val table = tableName.lowercase(Locale.ROOT)
@@ -31,8 +33,7 @@ object ExternalSqliteExplorerRepository {
                 PHONE -> when (table) {
                     "companys_numbers" -> column in setOf("number", "sim_numbers")
                     "contacts_nambers", "contacts_nambers2" -> column == "phones"
-                    "nambers_logs", "search_logs" -> column == "search_field"
-                    "rowdata" -> column in setOf("phone_accounts", "phone_more_data_row")
+                    "nambers_logs" -> column == "search_field"
                     "sources_data" -> column == "number"
                     else -> false
                 }
@@ -41,6 +42,7 @@ object ExternalSqliteExplorerRepository {
                     "contacts_nambers", "contacts_nambers2" -> column == "name"
                     "sources_data" -> column == "name"
                     "sources" -> column == "source"
+                    "rowdata" -> column == "phone_accounts"
                     else -> false
                 }
                 IMEI_SERIAL -> when (table) {
@@ -61,6 +63,17 @@ object ExternalSqliteExplorerRepository {
                     else -> false
                 }
                 CARD_NUMBER -> table == "companys_numbers" && column == "card_number"
+                SEARCH_TEXT -> table == "search_logs" && column == "search_field"
+                DEVICE_DATA -> when (table) {
+                    "rowdata" -> column in setOf("phone_more_data_row", "created_at")
+                    "contacts_nambers", "contacts_nambers2" -> column == "created_at"
+                    "nambers_logs", "search_logs" -> column == "created_at"
+                    "companys_numbers" -> column in setOf(
+                        "card_type", "activation_date", "activation_address", "activation_state"
+                    )
+                    "sources_data" -> column in setOf("date", "note")
+                    else -> false
+                }
             }
         }
     }

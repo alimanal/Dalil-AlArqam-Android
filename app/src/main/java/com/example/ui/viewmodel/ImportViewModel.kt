@@ -2027,10 +2027,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         val state = _dbState.value
         val config = state.mappingConfig
+        val comprehensiveReadOnly = SqliteDbImporter.shouldUseComprehensiveReadOnlyLink(state.tables)
         val source = activeDbSource
         val fileName = state.fileName
-        if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) return
-        if (config.phoneColumns.isEmpty()) {
+        if (source == null || fileName.isNullOrBlank() || state.needsPassphrase ||
+            (!comprehensiveReadOnly && config == null)
+        ) return
+        if (!comprehensiveReadOnly && config!!.phoneColumns.isEmpty()) {
             _dbState.value = state.copy(errorMessage = "حدد عمود رقم واحداً على الأقل قبل تسجيل قاعدة SQLite.")
             return
         }
@@ -2038,26 +2041,38 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             _dbState.value = state.copy(isLoading = true, errorMessage = null)
             try {
                 val registrationStartedAt = android.os.SystemClock.elapsedRealtime()
-                val registration = app.container.externalSqliteSources.registerStagedFile(
-                    stagedFile = source.file,
-                    contentHash = source.contentHash,
-                    sizeBytes = source.sizeBytes,
-                    displayName = fileName,
-                    tableName = config.namesTable,
-                    nameColumn = config.nameColumn,
-                    phoneColumn = config.phoneColumns.first(),
-                    phoneColumns = config.phoneColumns,
-                    passphrase = activeDbPassphrase,
-                    rememberPassphraseForBackground = rememberPassphraseForBackground,
-                    validatePhoneColumnsInSourceTable = config.joinMode == SqliteJoinMode.SINGLE_TABLE,
-                    persistLegacySingleTableMapping = config.joinMode == SqliteJoinMode.SINGLE_TABLE
-                )
-                app.container.externalSqliteSources.saveMappingConfig(
-                    sourceId = registration.source.id,
-                    config = config
-                )
-                // Re-check the final saved mapping so the UI reports the actual native
-                // phone/name index states (rather than leaving the default PENDING label).
+                val registry = app.container.externalSqliteSources
+                val registration = if (comprehensiveReadOnly) {
+                    registry.registerExplorerOnlyStagedFile(
+                        stagedFile = source.file,
+                        contentHash = source.contentHash,
+                        sizeBytes = source.sizeBytes,
+                        displayName = fileName,
+                        passphrase = activeDbPassphrase,
+                        rememberPassphraseForBackground = rememberPassphraseForBackground
+                    )
+                } else {
+                    val manualConfig = requireNotNull(config)
+                    require(manualConfig.phoneColumns.none(SqliteDbImporter::isForbiddenPhoneColumnName)) {
+                        "لا يجوز استخدام id أو أي عمود ينتهي بـ _id كرقم هاتف."
+                    }
+                    val registered = registry.registerStagedFile(
+                        stagedFile = source.file,
+                        contentHash = source.contentHash,
+                        sizeBytes = source.sizeBytes,
+                        displayName = fileName,
+                        tableName = manualConfig.namesTable,
+                        nameColumn = manualConfig.nameColumn,
+                        phoneColumn = manualConfig.phoneColumns.first(),
+                        phoneColumns = manualConfig.phoneColumns,
+                        passphrase = activeDbPassphrase,
+                        rememberPassphraseForBackground = rememberPassphraseForBackground,
+                        validatePhoneColumnsInSourceTable = manualConfig.joinMode == SqliteJoinMode.SINGLE_TABLE,
+                        persistLegacySingleTableMapping = manualConfig.joinMode == SqliteJoinMode.SINGLE_TABLE
+                    )
+                    registry.saveMappingConfig(registered.source.id, manualConfig)
+                    registered
+                }
                 val registrationElapsedMs = android.os.SystemClock.elapsedRealtime() - registrationStartedAt
                 // Ownership has moved to the registry, or the duplicate staging copy was removed.
                 stagedDbFile = null
@@ -2071,6 +2086,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         append(
                             if (registration.alreadyRegistered) {
                                 "قاعدة البيانات مسجلة مسبقاً: ${registration.source.displayName}."
+                            } else if (comprehensiveReadOnly) {
+                                "تم ربط جميع جداول القاعدة كمصدر خارجي للقراءة فقط؛ لم تُنقل أي صفوف إلى دليل الهاتف ولم تُنشأ فهارس أو ملفات جانبية."
                             } else {
                                 "تم ربط قاعدة البيانات كمصدر خارجي للبحث دون نسخ سجلاتها إلى قاعدة التطبيق. حالة الفهرسة: ${registration.source.indexingState}."
                             }
@@ -2086,18 +2103,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 )
-                // Native index-state verification and aggregate statistics must not block the
-                // registration UI. Statistics are read-only and may scan a very large source.
-                viewModelScope.launch(Dispatchers.IO) {
-                    try {
-                        app.container.externalSqliteSources.prepareSource(registration.source.id)
-                    } catch (_: Exception) {
-                        // Preparation failures remain visible through the source's persisted state.
-                    }
-                    try {
-                        app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id)
-                    } catch (_: Exception) {
-                        // Statistics can be refreshed independently when the source is opened again.
+                // Contact-source mapping preparation applies only to the simple one-to-three-table
+                // path. Comprehensive sources deliberately have no phone mapping or index task.
+                if (!comprehensiveReadOnly) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            registry.prepareSource(registration.source.id)
+                        } catch (_: Exception) {
+                            // Preparation failures remain visible through the source's persisted state.
+                        }
+                        try {
+                            registry.refreshSourceStatistics(registration.source.id)
+                        } catch (_: Exception) {
+                            // Statistics can be refreshed independently when the source is opened again.
+                        }
                     }
                 }
             } catch (error: Exception) {
@@ -2110,8 +2129,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateDatabaseMapping(config: SqliteMappingConfig) {
+        val safeConfig = config.copy(
+            phoneColumns = config.phoneColumns.filterNot(SqliteDbImporter::isForbiddenPhoneColumnName)
+        )
         _dbState.value = _dbState.value.copy(
-            mappingConfig = config,
+            mappingConfig = safeConfig,
             previewSummary = null,
             reimportDiff = null
         )
