@@ -77,6 +77,7 @@ import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteTableInfo
+import com.example.domain.importer.SqliteDbImporter
 import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.viewmodel.DatabaseImportUiState
@@ -1023,58 +1024,75 @@ fun ImportDatabaseScreen(
             }
 
 
-            item {
-                SqliteMappingEditorCard(
-                    tables = state.tables,
-                    currentConfig = state.mappingConfig,
-                    onUpdateConfig = onUpdateMapping
-                )
-            }
-
-            if (state.mappingConfig?.joinMode == SqliteJoinMode.SINGLE_TABLE &&
-                !state.mappingConfig.phoneColumns.isNullOrEmpty()
-            ) {
+            if (SqliteDbImporter.shouldUseComprehensiveReadOnlyLink(state.tables)) {
                 item {
-                    if (state.encryptedDatabase && !state.needsPassphrase && state.fileName != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = rememberExternalPassphrase,
-                                onCheckedChange = { rememberExternalPassphrase = it }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("حفظ كلمة المرور لاستكمال العمل بالخلفية")
-                                Text(
-                                    "اختياري: تُشفّر بمفتاح Android Keystore وتُستثنى من النسخ الاحتياطي. لا تفعّله إلا إذا أردت أن يستأنف الفهرس بعد إغلاق التطبيق أو إعادة تشغيله.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
+                    SqliteComprehensiveReadOnlyLinkCard(
+                        tables = state.tables,
+                        encrypted = state.encryptedDatabase && !state.needsPassphrase && state.fileName != null,
+                        rememberPassphrase = rememberExternalPassphrase,
+                        onRememberPassphraseChange = { rememberExternalPassphrase = it },
+                        onRegister = {
                             val rememberForBackground = rememberExternalPassphrase
                             rememberExternalPassphrase = false
                             dbPassphrase = ""
                             onRegisterExternalSource(rememberForBackground)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.Dataset, contentDescription = null)
-                        Spacer(Modifier.size(6.dp))
-                        Text("ربط قاعدة DB كما هي (موصى به للقواعد الكبيرة)")
-                    }
+                        }
+                    )
                 }
             } else {
                 item {
-                    Text(
-                        "الربط الخارجي يدعم عدة أعمدة أرقام داخل الجدول الواحد. دعم ربط عدة جداول سيضاف لاحقاً مع الحفاظ على ملف قاعدة البيانات الأصلي دون نسخ أو فهارس جانبية.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    SqliteMappingEditorCard(
+                        tables = state.tables,
+                        currentConfig = state.mappingConfig,
+                        onUpdateConfig = onUpdateMapping
                     )
+                }
+
+                if (state.mappingConfig?.joinMode == SqliteJoinMode.SINGLE_TABLE &&
+                    !state.mappingConfig.phoneColumns.isNullOrEmpty()
+                ) {
+                    item {
+                        if (state.encryptedDatabase && !state.needsPassphrase && state.fileName != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = rememberExternalPassphrase,
+                                    onCheckedChange = { rememberExternalPassphrase = it }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("حفظ كلمة المرور لاستكمال العمل بالخلفية")
+                                    Text(
+                                        "اختياري: تُشفّر بمفتاح Android Keystore وتُستثنى من النسخ الاحتياطي. لا تفعّله إلا إذا أردت أن يستأنف الفهرس بعد إغلاق التطبيق أو إعادة تشغيله.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val rememberForBackground = rememberExternalPassphrase
+                                rememberExternalPassphrase = false
+                                dbPassphrase = ""
+                                onRegisterExternalSource(rememberForBackground)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Dataset, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("ربط قاعدة DB كما هي (موصى به للقواعد الكبيرة)")
+                        }
+                    }
+                } else {
+                    item {
+                        Text(
+                            "الربط الخارجي المباشر متاح هنا للقواعد البسيطة؛ القواعد متعددة الجداول تُفتح عبر خيار الربط الشامل للقراءة فقط.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -1176,20 +1194,133 @@ fun ImportDatabaseScreen(
     }
 }
 
+@Composable
+private fun SqliteComprehensiveReadOnlyLinkCard(
+    tables: List<SqliteTableInfo>,
+    encrypted: Boolean,
+    rememberPassphrase: Boolean,
+    onRememberPassphraseChange: (Boolean) -> Unit,
+    onRegister: () -> Unit
+) {
+    val logsDb = SqliteDbImporter.isLogsDbLayout(tables)
+    val logTableSummary = listOf(
+        "companys_numbers — الاسم: names • الأرقام: number, sim_numbers • المفتاح: number (PK#1) • الهوية والجهاز: imsi_number, imei_number, card_number, card_type, activation_date, activation_address, activation_state",
+        "contacts_nambers — الاسم: name • الأرقام: phones • الهوية والجهاز: sim_imei, phone_serial, imsi, sim, created_at",
+        "contacts_nambers2 — الاسم: name • الأرقام: phones • الهوية والجهاز: sim_imei, phone_serial, imsi, sim, created_at",
+        "nambers_logs — الاسم: لا يوجد • الأرقام: search_field • الهوية والجهاز: sim_imei, phone_serial, imsi, sim, created_at",
+        "search_logs — نص البحث: search_field • أعمدة الأرقام: لا يوجد • الهوية والجهاز: sim_imei, phone_serial, imsi, sim, created_at",
+        "rowdata — الحسابات/الاسم: phone_accounts • أعمدة الأرقام: لا يوجد • بيانات الجهاز: phone_serial, sim_imei, sim, phone_more_data_row, created_at • المفتاح الأب: id (PK#1)",
+        "sources_data — الاسم: name • الرقم: number • البيانات الإضافية: date, note",
+        "sources — اسم المصدر: source • المفتاح المرجعي: source_code (PK#1 / UNIQUE)"
+    )
+    val knownRelations = listOf(
+        "contacts_nambers.row_data_id → rowdata.id",
+        "contacts_nambers2.row_data_id → rowdata.id",
+        "nambers_logs.row_data_id → rowdata.id",
+        "search_logs.row_data_id → rowdata.id",
+        "sources_data.rource_code → sources.source_code",
+        "companys_numbers.number — جدول مستقل ومفتاحه الأساسي PK#1"
+    )
+
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("sqlite_comprehensive_link_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = DaleelShapes.large
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FilterChip(
+                selected = true,
+                onClick = {},
+                modifier = Modifier.testTag("sqlite_comprehensive_auto_link_chip"),
+                label = { Text("ربط شامل تلقائي (جميع الجداول والعلاقات)") }
+            )
+            Text(
+                "تم تحديد هذا الوضع تلقائياً لاكتشاف ${tables.size} جداول. ستبقى القاعدة مصدراً خارجياً للقراءة فقط.",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                "لن تُنقل الصفوف إلى دليل الهاتف الداخلي، ولن يُعدّل ملف SQLite الأصلي، ولن تُنشأ فهارس أو ملفات جانبية.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text("ملخص الجداول والأعمدة", fontWeight = FontWeight.Bold)
+            if (logsDb) {
+                logTableSummary.forEach { line ->
+                    Text(line, style = MaterialTheme.typography.bodySmall)
+                }
+                Text("العلاقات التي ستُكتشف تلقائياً", fontWeight = FontWeight.Bold)
+                knownRelations.forEach { relation ->
+                    Text("• $relation", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            } else {
+                tables.forEach { table ->
+                    Text(
+                        "${table.name}: ${table.columns.joinToString { it.name }}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    table.foreignKeys.forEach { relation ->
+                        Text(
+                            "${table.name}.${relation.fromColumn} → ${relation.targetTable}.${relation.toColumn}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Text(
+                    "سيعرض المستكشف أيضاً العلاقات المستنتجة من مفاتيح *_id عندما يكون الطرف المرجعي وحيداً.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (encrypted) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = rememberPassphrase,
+                        onCheckedChange = onRememberPassphraseChange
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("حفظ كلمة المرور لاستكمال فتح القاعدة المشفرة")
+                        Text(
+                            "اختياري: تُشفّر باستخدام Android Keystore.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Button(
+                onClick = onRegister,
+                modifier = Modifier.fillMaxWidth().testTag("sqlite_comprehensive_link_button")
+            ) {
+                Icon(Icons.Filled.Dataset, contentDescription = null)
+                Spacer(Modifier.size(6.dp))
+                Text("ربط القاعدة الخارجية للقراءة فقط")
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SqliteMappingEditorCard(
+internal fun SqliteMappingEditorCard(
     tables: List<SqliteTableInfo>,
     currentConfig: SqliteMappingConfig?,
     onUpdateConfig: (SqliteMappingConfig) -> Unit
 ) {
     val firstTable = tables.first()
-    val cfg = currentConfig ?: SqliteMappingConfig(
+    val unsanitizedConfig = currentConfig ?: SqliteMappingConfig(
         joinMode = SqliteJoinMode.SINGLE_TABLE,
         namesTable = firstTable.name,
         nameColumn = firstTable.suggestedNameCol ?: firstTable.columns.firstOrNull()?.name.orEmpty(),
         phonesTable = firstTable.name,
         phoneColumns = firstTable.suggestedPhoneCols
+    )
+    val cfg = unsanitizedConfig.copy(
+        phoneColumns = unsanitizedConfig.phoneColumns.filterNot(SqliteDbImporter::isForbiddenPhoneColumnName)
     )
 
     val namesTableObj = tables.firstOrNull { it.name == cfg.namesTable } ?: firstTable
@@ -1298,7 +1429,9 @@ private fun SqliteMappingEditorCard(
 
             Text("أعمدة الأرقام المراد استيرادها:", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                phonesTableObj.columns.forEach { col ->
+                phonesTableObj.columns
+                    .filterNot { SqliteDbImporter.isForbiddenPhoneColumnName(it.name) }
+                    .forEach { col ->
                     val selected = col.name in cfg.phoneColumns
                     FilterChip(
                         selected = selected,
