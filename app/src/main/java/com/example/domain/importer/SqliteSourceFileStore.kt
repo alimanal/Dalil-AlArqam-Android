@@ -658,7 +658,11 @@ class SqliteSourceFileStore(
                         // Preserve the primary extraction result; freeing the archive follows.
                     }
                 }
-                runCatching { Archive.readFree(archive) }
+                try {
+                    Archive.readFree(archive)
+                } catch (_: Exception) {
+                    // Archive cleanup is best-effort and must not mask extraction failures.
+                }
             }
         }
     }
@@ -804,8 +808,18 @@ class SqliteSourceFileStore(
                 writer.join()
             }
             if (archive != 0L) {
-                if (opened) runCatching { Archive.readClose(archive) }
-                runCatching { Archive.readFree(archive) }
+                if (opened) {
+                    try {
+                        Archive.readClose(archive)
+                    } catch (_: Exception) {
+                        // Preserve the primary extraction result; freeing the archive follows.
+                    }
+                }
+                try {
+                    Archive.readFree(archive)
+                } catch (_: Exception) {
+                    // Archive cleanup is best-effort and must not mask extraction failures.
+                }
             }
         }
 
