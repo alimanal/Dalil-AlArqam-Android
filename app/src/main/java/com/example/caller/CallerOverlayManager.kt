@@ -264,12 +264,13 @@ object CallerOverlayManager {
                     }
                 }
                 result.externalRelationshipDetails.take(240).forEach { detail ->
-                    TextView(appCtx).apply {
+                    val detailText = TextView(appCtx).apply {
                         text = detail
                         setTextColor(Color.WHITE)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                         setPadding(0, dp(2), 0, dp(2))
-                    }.also(linkedDetailsList::addView)
+                    }
+                    linkedDetailsList.addView(detailText)
                 }
                 linkedDetailsScroll.addView(linkedDetailsList)
                 val linkedDetailsToggle = TextView(appCtx).apply {
