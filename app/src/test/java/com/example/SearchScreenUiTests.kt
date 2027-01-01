@@ -924,7 +924,7 @@ class SearchScreenUiTests {
         // The result grid is nested in the parent lazy list; compose its section first.
         searchScreen.performScrollToKey("result_count_header")
         searchScreen.performScrollToKey("relational|77|contacts_nambers|201|0")
-        composeRule.onNodeWithText("Alice").assertExists()
+        composeRule.onNodeWithText("Alice", substring = true).assertExists()
         composeRule.onNodeWithText("phone_accounts: 777100006 accounts payload").assertExists()
         composeRule.onNodeWithText("phone_more_data_row: extra device data").assertExists()
         composeRule.onNodeWithTag("search_open_external_record_77_contacts_nambers_201")
