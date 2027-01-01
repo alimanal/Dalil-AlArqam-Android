@@ -557,8 +557,8 @@ class ExternalSqliteSourceRepositoryTests {
         sourceFile.delete()
         try {
             SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
-                db.execSQL("CREATE TABLE contacts(phone_id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
-                db.execSQL("INSERT INTO contacts(phone_id, name) VALUES(777123456, 'سالم')")
+                db.execSQL("CREATE TABLE contacts(number INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("INSERT INTO contacts(number, name) VALUES(777123456, 'سالم')")
             }
             val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
                 .addCallback(DaleelDatabase.SEED_CALLBACK)
@@ -577,7 +577,7 @@ class ExternalSqliteSourceRepositoryTests {
                     displayName = "قاعدة مفتاح رقم أساسي",
                     tableName = "contacts",
                     nameColumn = "name",
-                    phoneColumn = "phone_id"
+                    phoneColumn = "number"
                 )
                 assertEquals("READY", registration.source.indexingState)
                 repository.prepareSource(registration.source.id)
