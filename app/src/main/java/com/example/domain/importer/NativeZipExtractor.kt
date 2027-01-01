@@ -2,7 +2,7 @@ package com.example.domain.importer
 
 import java.util.concurrent.CancellationException
 
-/** Native ZIP bridge: libarchive handles standard ZIP methods/ZIP64; InflateLib handles method 9. */
+/** Native ZIP bridge: three-stage streaming for Stored, Deflate and Deflate64; libarchive handles other ZIP methods. */
 object NativeZipExtractor {
     const val DEFLATE64_METHOD = 9
     fun interface ProgressListener { fun onProgress(extractedBytes: Long) }
@@ -24,14 +24,31 @@ object NativeZipExtractor {
         if (method < 0) throw archiveError(method.toLong())
         return method
     }
+
+    fun databaseUncompressedSizeBytes(inputFd: Int): Long {
+        ensureAvailable()
+        val size = nativeZipDatabaseUncompressedSize(inputFd)
+        if (size < 0L) throw archiveError(size)
+        return size
+    }
+
+    fun reserveOutput(outputFd: Int, expectedBytes: Long) {
+        require(expectedBytes >= 0L) { "حجم الحجز المسبق لملف ZIP غير صالح." }
+        ensureAvailable()
+        val status = nativeZipReserveOutput(outputFd, expectedBytes)
+        if (status < 0) throw archiveError(status.toLong())
+    }
     fun firstRegularEntryCompressionMethodForTest(inputFd: Int): Int {
         ensureAvailable()
         val method = nativeZipFirstRegularEntryCompressionMethod(inputFd)
         if (method < 0) throw archiveError(method.toLong())
         return method
     }
-    fun extractDatabaseDeflate64(inputFd: Int, outputFd: Int, listener: ProgressListener) =
+    fun extractDatabaseParallel(inputFd: Int, outputFd: Int, listener: ProgressListener) =
         extract(inputFd, outputFd, listener, true)
+
+    fun extractDatabaseDeflate64(inputFd: Int, outputFd: Int, listener: ProgressListener) =
+        extractDatabaseParallel(inputFd, outputFd, listener)
 
     fun extractDatabaseDeflate64Prefix(
         inputFd: Int,
@@ -53,7 +70,7 @@ object NativeZipExtractor {
     ): ExtractionResult {
         ensureAvailable()
         val digest = ByteArray(32)
-        val size = nativeExtractDeflate64(inputFd, outputFd, listener, databaseOnly, digest, maxOutputBytes)
+        val size = nativeExtractParallel(inputFd, outputFd, listener, databaseOnly, digest, maxOutputBytes)
         if (size < 0L) throw archiveError(size)
         return ExtractionResult(size, digest.joinToString("") {
             (it.toInt() and 0xff).toString(16).padStart(2, '0')
@@ -74,27 +91,30 @@ object NativeZipExtractor {
         -39L -> IllegalArgumentException("بنية Extra Field في الدليل المركزي غير صالحة [ZIP-RSN-EXTRA-FIELD-MALFORMED/-39].")
         -40L -> IllegalArgumentException("حقول ZIP64 Extended Information ناقصة أو مبتورة [ZIP-RSN-ZIP64-EXTRA-INCOMPLETE/-40].")
         -41L -> IllegalArgumentException("مدخل قاعدة البيانات يشير إلى قرص ZIP آخر [ZIP-RSN-ENTRY-ON-OTHER-DISK/-41].")
-        -42L -> IllegalArgumentException("ترويسة Local File Header غير صالحة أو طريقة الضغط لا تطابق Deflate64 [ZIP-RSN-LOCAL-HEADER-INVALID/-42].")
+        -42L -> IllegalArgumentException("ترويسة Local File Header غير صالحة أو طريقة الضغط لا تطابق الدليل المركزي [ZIP-RSN-LOCAL-HEADER-INVALID/-42].")
         -43L -> IllegalArgumentException("أعلام Local Header لا تتطابق مع Central Directory [ZIP-RSN-LOCAL-FLAGS-MISMATCH/-43].")
         -44L -> IllegalArgumentException("إزاحة البيانات المضغوطة أو نطاقها خارج الملف [ZIP-RSN-COMPRESSED-DATA-RANGE/-44].")
         -45L -> IllegalArgumentException("اسم Local Header يختلف عن اسم Central Directory [ZIP-RSN-LOCAL-NAME-MISMATCH/-45].")
         -4L -> IllegalArgumentException("مسار ZIP غير آمن أو مدخل قاعدة البيانات ليس ملفاً عادياً.")
         -5L -> IllegalArgumentException("ملف قاعدة البيانات داخل ZIP مشفر أو متعدد التشفير.")
-        -6L -> IllegalArgumentException("فشل فك Deflate64 أو تحقق الحجم/CRC؛ الأرشيف تالف أو مبتور.")
+        -6L -> IllegalArgumentException("فشل فك ZIP أو تحقق الحجم/CRC؛ الأرشيف تالف أو مبتور.")
         -7L -> IllegalStateException("تعذرت الكتابة إلى ملف ZIP المرحلي.")
         -8L -> IllegalArgumentException("حجم مدخل ZIP يتجاوز حدود 64-bit الآمنة.")
         -9L -> IllegalArgumentException("لم يُعثر على مدخل الملف المطلوب داخل ZIP.")
-        -10L -> OutOfMemoryError("نفدت الذاكرة الأصلية أثناء فك Deflate64.")
+        -10L -> OutOfMemoryError("نفدت الذاكرة الأصلية أثناء فك ZIP.")
         -11L -> IllegalStateException("حدث استثناء أصلي غير متوقع أثناء فك Deflate64.")
         -12L -> IllegalArgumentException("يحتوي ZIP على أكثر من ملف قاعدة بيانات.")
         -13L -> CancellationException("أُوقفت عملية فك ZIP بواسطة متابعة التقدم أو فحص التخزين.")
-        -14L -> IllegalArgumentException("المدخل المحدد ليس Deflate64 (Method 9).")
+        -14L -> IllegalArgumentException("طريقة ضغط ZIP غير مدعومة في المحرك الأصلي.")
+        -15L -> IllegalStateException("فشل تحديث التقدم أو فحص مساحة التخزين أثناء فك ZIP.")
         else -> IllegalArgumentException("تعذر فك ZIP عبر المحرك الأصلي (الرمز: $code).")
     }
     private external fun nativeZipDatabaseCentralDirectoryCompressionMethodForTest(inputFd: Int): Int
     private external fun nativeZipDatabaseCompressionMethod(inputFd: Int): Int
     private external fun nativeZipFirstRegularEntryCompressionMethod(inputFd: Int): Int
-    private external fun nativeExtractDeflate64(
+    private external fun nativeZipDatabaseUncompressedSize(inputFd: Int): Long
+    private external fun nativeZipReserveOutput(outputFd: Int, expectedBytes: Long): Int
+    private external fun nativeExtractParallel(
         inputFd: Int, outputFd: Int, listener: ProgressListener,
         databaseOnly: Boolean, digestOutput: ByteArray, maxOutputBytes: Long
     ): Long

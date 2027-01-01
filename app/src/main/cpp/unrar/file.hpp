@@ -1,6 +1,8 @@
 #ifndef _RAR_FILE_
 #define _RAR_FILE_
 
+#include <memory>
+
 #define FILE_USE_OPEN
 
 #ifdef _WIN_ALL
@@ -51,10 +53,18 @@ enum FILE_READ_ERROR_MODE {
 };
 
 
+#ifdef _UNIX
+class FileReadAhead;
+#endif
+
 class File
 {
   private:
     FileHandle hFile;
+#ifdef _UNIX
+    std::shared_ptr<FileReadAhead> ReadAhead;
+    void ResetReadAhead();
+#endif
     bool LastWrite;
     FILE_HANDLETYPE HandleType;
     

@@ -15,6 +15,54 @@ import java.util.Locale
  * the source and never maps source rows into the application's Room database.
  */
 object ExternalSqliteExplorerRepository {
+    enum class SearchMode(val title: String) {
+        ALL("شامل • جميع الجداول"),
+        PHONE("رقم الهاتف"),
+        NAME("الاسم"),
+        IMEI_SERIAL("IMEI / Serial"),
+        IMSI_SIM("IMSI / SIM"),
+        CARD_NUMBER("رقم البطاقة");
+
+        fun includes(tableName: String, columnName: String): Boolean {
+            val table = tableName.lowercase(Locale.ROOT)
+            val column = columnName.lowercase(Locale.ROOT)
+            return when (this) {
+                ALL -> true
+                PHONE -> when (table) {
+                    "companys_numbers" -> column in setOf("number", "sim_numbers")
+                    "contacts_numbers", "contacts_nambers2" -> column == "phones"
+                    "numbers_logs" -> column == "search_field"
+                    "sources_data" -> column == "number"
+                    else -> false
+                }
+                NAME -> when (table) {
+                    "companys_numbers" -> column == "names"
+                    "contacts_numbers", "contacts_nambers2" -> column == "name"
+                    "sources_data" -> column == "name"
+                    else -> false
+                }
+                IMEI_SERIAL -> when (table) {
+                    "companys_numbers" -> column == "imei_number"
+                    "rowdata" -> column in setOf("phone_serial", "sim_imei")
+                    "contacts_numbers", "contacts_nambers2" ->
+                        column in setOf("sim_imei", "phone_serial")
+                    "numbers_logs", "search_logs" ->
+                        column in setOf("sim_imei", "phone_serial")
+                    else -> false
+                }
+                IMSI_SIM -> when (table) {
+                    "companys_numbers" -> column == "imsi_number"
+                    "rowdata" -> column == "sim"
+                    "contacts_numbers", "contacts_nambers2" ->
+                        column in setOf("imsi", "sim")
+                    "numbers_logs", "search_logs" -> column in setOf("imsi", "sim")
+                    else -> false
+                }
+                CARD_NUMBER -> table == "companys_numbers" && column == "card_number"
+            }
+        }
+    }
+
     data class ColumnInfo(
         val name: String,
         val type: String,
@@ -213,7 +261,7 @@ object ExternalSqliteExplorerRepository {
                     }
                 }
             }
-            Schema(tables, relationships.toList())
+            Schema(tables, withKnownLogRelationships(tables, relationships))
         }
     }
 
@@ -345,7 +393,7 @@ object ExternalSqliteExplorerRepository {
                         }
                     }
                 }
-                Schema(tables, relationships.toList())
+                Schema(tables, withKnownLogRelationships(tables, relationships))
             }
         }
 
@@ -388,7 +436,8 @@ object ExternalSqliteExplorerRepository {
         schema: Schema,
         query: String,
         passphrase: String? = null,
-        limit: Int = SEARCH_LIMIT
+        limit: Int = SEARCH_LIMIT,
+        mode: SearchMode = SearchMode.ALL
     ): List<SearchHit> = withContext(Dispatchers.IO) {
         val term = query.trim()
         if (term.isEmpty()) return@withContext emptyList()
@@ -399,6 +448,7 @@ object ExternalSqliteExplorerRepository {
                 if (!table.hasRowId) continue
                 for (column in table.indexedColumns) {
                     if (hits.size >= limit) break
+                    if (!mode.includes(table.name, column)) continue
                     val rowIdColumn = table.rowIdColumn ?: continue
                     val sql = "SELECT ${quote(rowIdColumn)}, ${quote(column)} FROM ${quote(table.name)} " +
                         "WHERE ${quote(column)} = ? OR ${quote(column)} LIKE ? ESCAPE '\\' LIMIT ?"
@@ -479,7 +529,13 @@ object ExternalSqliteExplorerRepository {
                     // Never fan out through an unindexed relation: that would turn one record
                     // tap into a full scan of a multi-gigabyte external table.
                     val relatedRowIdColumn = relatedInfo.rowIdColumn ?: continue
-                    if (lookupColumn !in relatedInfo.indexedColumns) continue
+                    val indexedLookup = lookupColumn in relatedInfo.indexedColumns
+                    // The source-code catalog is a small dictionary table in the supported
+                    // logsdb layout; allow its parent lookup even if the export omitted an index.
+                    val smallSourceCatalogLookup =
+                        relatedTable.equals("sources", ignoreCase = true) &&
+                            current.table.equals("sources_data", ignoreCase = true)
+                    if (!indexedLookup && !smallSourceCatalogLookup) continue
                     val key = "$heading • ${current.table}#${current.rowId}"
                     val remaining = (MAX_RELATED_RECORDS - relatedCount).coerceAtLeast(0)
                     if (remaining == 0) break
@@ -601,6 +657,45 @@ object ExternalSqliteExplorerRepository {
         } finally {
             handle.close()
         }
+    }
+
+    /**
+     * Explicitly link the non-standard keys found in real logsdb exports. Links are
+     * registered only when the source schema contains both named tables and columns.
+     */
+    private fun withKnownLogRelationships(
+        tables: List<TableInfo>,
+        discovered: Set<Relationship>
+    ): List<Relationship> {
+        val result = discovered.toMutableList()
+        fun findTable(name: String): TableInfo? =
+            tables.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        fun add(childName: String, childColumnName: String, parentName: String, parentColumnName: String) {
+            val child = findTable(childName) ?: return
+            val parent = findTable(parentName) ?: return
+            val childColumn = child.columns.firstOrNull { it.name.equals(childColumnName, true) } ?: return
+            val parentColumn = parent.columns.firstOrNull { it.name.equals(parentColumnName, true) } ?: return
+            if (result.none {
+                    it.childTable.equals(child.name, true) &&
+                        it.childColumn.equals(childColumn.name, true) &&
+                        it.parentTable.equals(parent.name, true) &&
+                        it.parentColumn.equals(parentColumn.name, true)
+                }) {
+                result += Relationship(
+                    childTable = child.name,
+                    childColumn = childColumn.name,
+                    parentTable = parent.name,
+                    parentColumn = parentColumn.name,
+                    inferred = true
+                )
+            }
+        }
+        add("contacts_numbers", "row_data_id", "rowdata", "id")
+        add("contacts_nambers2", "row_data_id", "rowdata", "id")
+        add("numbers_logs", "row_data_id", "rowdata", "id")
+        add("search_logs", "row_data_id", "rowdata", "id")
+        add("sources_data", "rource_code", "sources", "source_code")
+        return result
     }
 
     private fun quote(identifier: String): String = "\"" + identifier.replace("\"", "\"\"") + "\""

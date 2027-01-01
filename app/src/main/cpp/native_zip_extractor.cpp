@@ -10,6 +10,14 @@
 #include <limits>
 #include <new>
 #include <string>
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -20,7 +28,8 @@
 #include "sha256.hpp"
 static_assert(sizeof(off_t)>=8,"ZIP reader requires 64-bit offsets.");
 namespace {
-constexpr size_t B=1024U*1024U;
+constexpr size_t B=8U*1024U*1024U;
+constexpr uint64_t PROGRESS_INTERVAL=32ULL*1024ULL*1024ULL;
 constexpr uint32_t EOCD=0x06054b50U,LOC64=0x07064b50U,EOCD64=0x06064b50U,CEN=0x02014b50U,LOC=0x04034b50U;
 struct E{std::string name;uint16_t method=0,flags=0;uint32_t crc=0;uint64_t csize=0,usize=0,offset=0;};
 uint16_t r16(const unsigned char*p){return uint16_t(p[0])|(uint16_t(p[1])<<8U);}
@@ -182,26 +191,345 @@ int getMethod(int fd,bool db){
 }
 int getCentralDirectoryMethodForTest(int fd,bool db){E e;int s=locate(fd,db,e);return s?s:int(e.method);}
 struct Guard{inflatelib_stream s{};bool ok=false;~Guard(){if(ok)inflatelib_destroy(&s);}};
-int decode(JNIEnv*env,int in,int out,jobject listener,bool db,jbyteArray digest,jlong*result,uint64_t maxOutputBytes=0){
- if(in<0||out<0||!digest||env->GetArrayLength(digest)<SHA256_DIGEST_SIZE)return -1;E e;int s=locate(in,db,e);if(s)return s;if(e.method!=9)return -14;
- struct stat st{};if(fstat(in,&st)||st.st_size<0)return -2;unsigned char lh[30];if(!readAt(in,lh,30,e.offset))return -2;if(r32(lh)!=LOC||r16(lh+8)!=9)return -42;
- uint16_t flags=r16(lh+6);if(flags&(1U|0x40U|0x2000U))return -5;if(!(flags&8U)&&flags!=e.flags)return -43;
- uint16_t nl=r16(lh+26),xl=r16(lh+28);uint64_t data=e.offset+30ULL+nl+xl,size=uint64_t(st.st_size);if(data<e.offset||data>size||e.csize>size-data)return -44;
- std::vector<unsigned char>ln(nl);if(nl&&!readAt(in,ln.data(),nl,e.offset+30))return -2;std::string local;if(nl)local.assign((char*)ln.data(),nl);if(local!=e.name)return -45;
- if(lseek(out,0,SEEK_SET)<0||ftruncate(out,0))return -7;jmethodID pm=nullptr;
- if(listener){jclass c=env->GetObjectClass(listener);if(!c)return -13;pm=env->GetMethodID(c,"onProgress","(J)V");env->DeleteLocalRef(c);if(!pm||env->ExceptionCheck())return -13;}
- try{Guard z;if(inflatelib_init(&z.s)!=INFLATELIB_OK)return -10;z.ok=true;std::vector<unsigned char>ib(B),ob(B);uint64_t fetched=0,written=0,next=B;uLong crc=::crc32(0L,Z_NULL,0);sha256_context hash{};sha256_init(&hash);bool done=false;unsigned stalled=0;
-  while(!done){if(!z.s.avail_in&&fetched<e.csize){size_t n=size_t(std::min<uint64_t>(B,e.csize-fetched));if(!readAt(in,ib.data(),n,data+fetched))return -2;fetched+=n;z.s.next_in=ib.data();z.s.avail_in=n;}
-   size_t outputCapacity=ob.size();if(maxOutputBytes>0)outputCapacity=size_t(std::min<uint64_t>(outputCapacity,maxOutputBytes-written));z.s.next_out=ob.data();z.s.avail_out=outputCapacity;uintmax_t bi=z.s.total_in,bo=z.s.total_out;int rc=inflatelib_inflate64(&z.s);size_t n=outputCapacity-z.s.avail_out;
-   if(n){if(written>uint64_t(INT64_MAX)-n)return -8;if(!writeAll(out,ob.data(),n))return -7;sha256_process(&hash,ob.data(),n);crc=::crc32(crc,ob.data(),uInt(n));written+=n;if(listener&&written>=next){env->CallVoidMethod(listener,pm,jlong(written));if(env->ExceptionCheck())return -13;next=written>UINT64_MAX-B?UINT64_MAX:written+B;}}
-   if(maxOutputBytes>0&&written>=maxOutputBytes){done=true;break;}if(rc==INFLATELIB_EOF)done=true;else if(rc<0)return -6;else if(z.s.total_in==bi&&z.s.total_out==bo){if(++stalled>1||(z.s.avail_in==0&&fetched==e.csize))return -6;}else stalled=0;
+template<class T>
+class BoundedQueue {
+ public:
+  explicit BoundedQueue(size_t capacity):capacity_(capacity){}
+  bool push(T value){
+   std::unique_lock<std::mutex> lock(mutex_);
+   writable_.wait(lock,[&]{return closed_||items_.size()<capacity_;});
+   if(closed_)return false;
+   items_.push_back(std::move(value));
+   readable_.notify_one();
+   return true;
   }
-  if(maxOutputBytes==0&&(z.s.total_in!=e.csize||written!=e.usize||uint32_t(crc)!=e.crc))return -6;unsigned char sum[SHA256_DIGEST_SIZE];sha256_done(&hash,sum);env->SetByteArrayRegion(digest,0,SHA256_DIGEST_SIZE,(jbyte*)sum);if(env->ExceptionCheck())return -13;if(listener){env->CallVoidMethod(listener,pm,jlong(written));if(env->ExceptionCheck())return -13;}*result=jlong(written);return 0;
- }catch(const std::bad_alloc&){return -10;}catch(...){return -11;}
+  bool pop(T& value){
+   std::unique_lock<std::mutex> lock(mutex_);
+   readable_.wait(lock,[&]{return closed_||!items_.empty();});
+   if(items_.empty())return false;
+   value=std::move(items_.front());
+   items_.pop_front();
+   writable_.notify_one();
+   return true;
+  }
+  void close(){
+   std::lock_guard<std::mutex> lock(mutex_);
+   closed_=true;
+   readable_.notify_all();
+   writable_.notify_all();
+  }
+  void abort(){
+   std::lock_guard<std::mutex> lock(mutex_);
+   closed_=true;
+   items_.clear();
+   readable_.notify_all();
+   writable_.notify_all();
+  }
+ private:
+  const size_t capacity_;
+  std::mutex mutex_;
+  std::condition_variable readable_,writable_;
+  std::deque<T> items_;
+  bool closed_=false;
+};
+
+int reserveOutputFile(int fd,uint64_t bytes){
+ if(bytes==0)return 0;
+ if(bytes>uint64_t(INT64_MAX))return -8;
+ const off_t length=static_cast<off_t>(bytes);
+ int reserveStatus=0;
+ do { reserveStatus=::posix_fallocate(fd,0,length); } while(reserveStatus==EINTR);
+ if(reserveStatus==0)return 0;
+ if(reserveStatus==ENOSYS||reserveStatus==EOPNOTSUPP||reserveStatus==EINVAL){
+  return ::ftruncate(fd,length)==0?0:-7;
+ }
+ errno=reserveStatus;
+ return -7;
+}
+
+bool writeAt(int fd,const unsigned char*data,size_t length,uint64_t offset){
+ if(offset>uint64_t(std::numeric_limits<off_t>::max())||
+    length>uint64_t(std::numeric_limits<off_t>::max())-offset)return false;
+ size_t done=0;
+ while(done<length){
+  const ssize_t written=::pwrite(fd,data+done,length-done,static_cast<off_t>(offset+done));
+  if(written<0&&errno==EINTR)continue;
+  if(written<=0)return false;
+  done+=static_cast<size_t>(written);
+ }
+ return true;
+}
+
+int notifyProgress(JavaVM*vm,jobject listener,jmethodID method,uint64_t bytes){
+ if(listener==nullptr||method==nullptr)return 0;
+ JNIEnv*env=nullptr;
+ bool attached=false;
+ const jint state=vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6);
+ if(state==JNI_EDETACHED){
+  if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return -13;
+  attached=true;
+ }else if(state!=JNI_OK)return -13;
+ env->CallVoidMethod(listener,method,static_cast<jlong>(bytes));
+ int result=0;
+ if(env->ExceptionCheck()){
+  jthrowable thrown=env->ExceptionOccurred();
+  env->ExceptionClear();
+  jclass cancellation=env->FindClass("java/util/concurrent/CancellationException");
+  if(thrown!=nullptr)result=(cancellation!=nullptr&&env->IsInstanceOf(thrown,cancellation))?-13:-15;
+  if(cancellation!=nullptr)env->DeleteLocalRef(cancellation);
+  if(thrown!=nullptr)env->DeleteLocalRef(thrown);
+  if(env->ExceptionCheck())env->ExceptionClear();
+ }
+ if(attached)vm->DetachCurrentThread();
+ return result;
+}
+
+int decode(JNIEnv*env,int in,int out,jobject listener,bool db,jbyteArray digest,jlong*result,uint64_t maxOutputBytes=0){
+ if(in<0||out<0||!digest||env->GetArrayLength(digest)<SHA256_DIGEST_SIZE)return -1;
+ E e;int locateStatus=locate(in,db,e);if(locateStatus)return locateStatus;
+ if(e.method!=0&&e.method!=8&&e.method!=9)return -14;
+ struct stat st{};if(fstat(in,&st)||st.st_size<0)return -2;
+ unsigned char lh[30];if(!readAt(in,lh,30,e.offset))return -2;if(r32(lh)!=LOC)return -42;
+ uint16_t flags=r16(lh+6);if(flags&(1U|0x40U|0x2000U))return -5;if(!(flags&8U)&&flags!=e.flags)return -43;
+ if(r16(lh+8)!=e.method)return -42;
+ uint16_t nl=r16(lh+26),xl=r16(lh+28);uint64_t data=e.offset+30ULL+nl+xl,size=uint64_t(st.st_size);
+ if(data<e.offset||data>size||e.csize>size-data)return -44;
+ std::vector<unsigned char>ln(nl);if(nl&&!readAt(in,ln.data(),nl,e.offset+30))return -2;
+ std::string local;if(nl)local.assign((char*)ln.data(),nl);if(local!=e.name)return -45;
+ if(::lseek(out,0,SEEK_SET)<0||::ftruncate(out,0)!=0)return -7;
+ const uint64_t reservation=maxOutputBytes>0?std::min(e.usize,maxOutputBytes):e.usize;
+ const int reserveStatus=reserveOutputFile(out,reservation);if(reserveStatus!=0)return reserveStatus;
+ JavaVM*vm=nullptr;if(env->GetJavaVM(&vm)!=JNI_OK)return -13;
+ jobject globalListener=nullptr;jmethodID progressMethod=nullptr;
+ if(listener!=nullptr){
+  globalListener=env->NewGlobalRef(listener);if(globalListener==nullptr)return -10;
+  jclass listenerClass=env->GetObjectClass(listener);
+  if(listenerClass!=nullptr)progressMethod=env->GetMethodID(listenerClass,"onProgress","(J)V");
+  if(listenerClass!=nullptr)env->DeleteLocalRef(listenerClass);
+  if(progressMethod==nullptr||env->ExceptionCheck()){
+   if(env->ExceptionCheck())env->ExceptionClear();
+   env->DeleteGlobalRef(globalListener);
+   return -13;
+  }
+ }
+
+ BoundedQueue<std::vector<unsigned char>> compressed(2),decompressed(2);
+ std::atomic<int> pipelineError{0};
+ std::atomic<bool> stopReader{false};
+ auto fail=[&](int code){
+  int expected=0;
+  pipelineError.compare_exchange_strong(expected,code);
+  stopReader.store(true);
+  compressed.abort();
+  decompressed.abort();
+ };
+ uint64_t consumed=0,decodedBytes=0,writtenBytes=0;
+ uint32_t finalCrc=0;
+ std::array<unsigned char,SHA256_DIGEST_SIZE> finalHash{};
+
+ auto readerBody=[&](){
+  try{
+   uint64_t offset=0;
+   while(offset<e.csize&&!stopReader.load()){
+    const size_t amount=static_cast<size_t>(std::min<uint64_t>(B,e.csize-offset));
+    std::vector<unsigned char> block(amount);
+    if(!readAt(in,block.data(),amount,data+offset)){fail(-2);break;}
+    if(!compressed.push(std::move(block)))break;
+    offset+=amount;
+   }
+  }catch(const std::bad_alloc&){fail(-10);}catch(...){fail(-11);}
+  compressed.close();
+ };
+
+ auto writerBody=[&](){
+  sha256_context hash{};sha256_init(&hash);
+  uLong crc=::crc32(0L,Z_NULL,0);
+  uint64_t written=0,nextProgress=PROGRESS_INTERVAL;
+  try{
+   std::vector<unsigned char> block;
+   while(decompressed.pop(block)){
+    if(block.empty())continue;
+    if(written>uint64_t(INT64_MAX)-block.size()){fail(-8);break;}
+    if(!writeAt(out,block.data(),block.size(),written)){fail(-7);break;}
+    sha256_process(&hash,block.data(),block.size());
+    crc=::crc32(crc,block.data(),static_cast<uInt>(block.size()));
+    written+=block.size();
+    if(globalListener!=nullptr&&written>=nextProgress){
+     const int progressStatus=notifyProgress(vm,globalListener,progressMethod,written);
+     if(progressStatus!=0){fail(progressStatus);break;}
+     nextProgress=written>UINT64_MAX-PROGRESS_INTERVAL?UINT64_MAX:written+PROGRESS_INTERVAL;
+    }
+   }
+  }catch(const std::bad_alloc&){fail(-10);}catch(...){fail(-11);}
+  sha256_done(&hash,finalHash.data());
+  finalCrc=static_cast<uint32_t>(crc);
+  writtenBytes=written;
+  if(pipelineError.load()==0&&globalListener!=nullptr&&written>0){
+   const int progressStatus=notifyProgress(vm,globalListener,progressMethod,written);
+   if(progressStatus!=0)fail(progressStatus);
+  }
+ };
+
+ auto decompressorBody=[&](){
+  auto pushDecoded=[&](std::vector<unsigned char>&& block)->bool{
+   const size_t amount=block.size();
+   if(decodedBytes>uint64_t(INT64_MAX)-amount){fail(-8);return false;}
+   if(!decompressed.push(std::move(block)))return false;
+   decodedBytes+=amount;
+   return true;
+  };
+  try{
+   if(e.method==0){
+    // Stored ZIP entry: the producer bytes are already the decoded output.
+    std::vector<unsigned char> inputBlock;
+    bool done=false;
+    while(!done&&pipelineError.load()==0){
+     if(!compressed.pop(inputBlock))break;
+     if(maxOutputBytes>0){
+      const uint64_t remaining=maxOutputBytes-decodedBytes;
+      if(remaining==0)break;
+      if(inputBlock.size()>remaining){
+       inputBlock.resize(static_cast<size_t>(remaining));
+       done=true;
+      }
+     }
+     const size_t amount=inputBlock.size();
+     if(!pushDecoded(std::move(inputBlock)))break;
+     consumed+=amount;
+    }
+   }else if(e.method==8){
+    struct ZlibGuard {
+     z_stream stream{};
+     bool initialized=false;
+     ~ZlibGuard(){if(initialized)::inflateEnd(&stream);}
+    } zlibState;
+    if(::inflateInit2(&zlibState.stream,-MAX_WBITS)!=Z_OK){
+     fail(-10);
+    }else{
+     zlibState.initialized=true;
+     z_stream& stream=zlibState.stream;
+     std::vector<unsigned char> inputBlock;
+     std::vector<unsigned char> outputBlock(B);
+     bool sourceClosed=false,done=false;
+     unsigned stalled=0;
+     while(!done&&pipelineError.load()==0){
+      if(stream.avail_in==0&&!sourceClosed){
+       inputBlock.clear();
+       if(!compressed.pop(inputBlock)){
+        sourceClosed=true;
+       }else{
+        stream.next_in=reinterpret_cast<Bytef*>(inputBlock.data());
+        stream.avail_in=static_cast<uInt>(inputBlock.size());
+       }
+      }
+      const uint64_t remaining=maxOutputBytes>0?(maxOutputBytes-decodedBytes):uint64_t(B);
+      if(maxOutputBytes>0&&remaining==0){done=true;break;}
+      const size_t outputCapacity=static_cast<size_t>(std::min<uint64_t>(B,remaining));
+      stream.next_out=reinterpret_cast<Bytef*>(outputBlock.data());
+      stream.avail_out=static_cast<uInt>(outputCapacity);
+      const uLong beforeIn=stream.total_in,beforeOut=stream.total_out;
+      const int status=::inflate(&stream,Z_NO_FLUSH);
+      const size_t produced=outputCapacity-static_cast<size_t>(stream.avail_out);
+      if(produced>0){
+       outputBlock.resize(produced);
+       if(!pushDecoded(std::move(outputBlock)))break;
+       outputBlock=std::vector<unsigned char>(B);
+      }
+      if(maxOutputBytes>0&&decodedBytes>=maxOutputBytes){done=true;break;}
+      if(status==Z_STREAM_END)done=true;
+      else if(status!=Z_OK&&status!=Z_BUF_ERROR){fail(-6);break;}
+      else if(stream.total_in==beforeIn&&stream.total_out==beforeOut){
+       if(sourceClosed||++stalled>1){fail(-6);break;}
+      }else stalled=0;
+     }
+     consumed=static_cast<uint64_t>(stream.total_in);
+    }
+   }else{
+    Guard z;
+    if(inflatelib_init(&z.s)!=INFLATELIB_OK){
+     fail(-10);
+    }else{
+     z.ok=true;
+     std::vector<unsigned char> inputBlock;
+     std::vector<unsigned char> outputBlock(B);
+     bool sourceClosed=false,done=false;
+     unsigned stalled=0;
+     while(!done&&pipelineError.load()==0){
+      if(z.s.avail_in==0&&!sourceClosed){
+       inputBlock.clear();
+       if(!compressed.pop(inputBlock)){
+        sourceClosed=true;
+       }else{
+        z.s.next_in=inputBlock.data();
+        z.s.avail_in=static_cast<uintmax_t>(inputBlock.size());
+       }
+      }
+      const uint64_t remaining=maxOutputBytes>0?(maxOutputBytes-decodedBytes):uint64_t(B);
+      if(maxOutputBytes>0&&remaining==0){done=true;break;}
+      const size_t outputCapacity=static_cast<size_t>(std::min<uint64_t>(B,remaining));
+      z.s.next_out=outputBlock.data();
+      z.s.avail_out=outputCapacity;
+      const uintmax_t beforeIn=z.s.total_in,beforeOut=z.s.total_out;
+      const int status=inflatelib_inflate64(&z.s);
+      const size_t produced=outputCapacity-static_cast<size_t>(z.s.avail_out);
+      if(produced>0){
+       outputBlock.resize(produced);
+       if(!pushDecoded(std::move(outputBlock)))break;
+       outputBlock=std::vector<unsigned char>(B);
+      }
+      if(maxOutputBytes>0&&decodedBytes>=maxOutputBytes){done=true;break;}
+      if(status==INFLATELIB_EOF)done=true;
+      else if(status<0){fail(-6);break;}
+      else if(z.s.total_in==beforeIn&&z.s.total_out==beforeOut){
+       if(sourceClosed||++stalled>1){fail(-6);break;}
+      }else stalled=0;
+     }
+     consumed=static_cast<uint64_t>(z.s.total_in);
+    }
+   }
+  }catch(const std::bad_alloc&){fail(-10);}catch(...){fail(-11);}
+  compressed.close();
+  decompressed.close();
+ };
+ std::thread reader,decoder,writer;
+ try{
+  writer=std::thread(writerBody);
+  reader=std::thread(readerBody);
+  decoder=std::thread(decompressorBody);
+ }catch(...){
+  fail(-10);
+  if(reader.joinable())reader.join();
+  if(decoder.joinable())decoder.join();
+  if(writer.joinable())writer.join();
+  if(globalListener!=nullptr)env->DeleteGlobalRef(globalListener);
+  return -10;
+ }
+ decoder.join();
+ stopReader.store(true);
+ compressed.close();
+ reader.join();
+ decompressed.close();
+ writer.join();
+
+ const int error=pipelineError.load();
+ if(globalListener!=nullptr)env->DeleteGlobalRef(globalListener);
+ if(error!=0)return error;
+ const bool prefixOnly=maxOutputBytes>0;
+ if(!prefixOnly&&(consumed!=e.csize||decodedBytes!=e.usize||
+                  writtenBytes!=e.usize||finalCrc!=e.crc))return -6;
+ if(prefixOnly&&writtenBytes>maxOutputBytes)return -6;
+ if(::ftruncate(out,static_cast<off_t>(writtenBytes))!=0)return -7;
+ env->SetByteArrayRegion(digest,0,SHA256_DIGEST_SIZE,
+                         reinterpret_cast<const jbyte*>(finalHash.data()));
+ if(env->ExceptionCheck()){env->ExceptionClear();return -13;}
+ *result=static_cast<jlong>(writtenBytes);
+ return 0;
 }
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeZipDatabaseCompressionMethod(JNIEnv*,jobject,jint fd){return getMethod(fd,true);}
 extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeZipDatabaseCentralDirectoryCompressionMethodForTest(JNIEnv*,jobject,jint fd){return getCentralDirectoryMethodForTest(fd,true);}
 extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeZipFirstRegularEntryCompressionMethod(JNIEnv*,jobject,jint fd){return getMethod(fd,false);}
-extern "C" JNIEXPORT jlong JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeExtractDeflate64(JNIEnv*e,jobject,jint in,jint out,jobject l,jboolean db,jbyteArray d,jlong maxBytes){jlong n=0;if(maxBytes<0)return -1;int s=decode(e,in,out,l,db==JNI_TRUE,d,&n,uint64_t(maxBytes));return s?jlong(s):n;}
+extern "C" JNIEXPORT jlong JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeExtractParallel(JNIEnv*e,jobject,jint in,jint out,jobject l,jboolean db,jbyteArray d,jlong maxBytes){jlong n=0;if(maxBytes<0)return -1;int s=decode(e,in,out,l,db==JNI_TRUE,d,&n,uint64_t(maxBytes));return s?jlong(s):n;}
 extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeArchiveSizeWidthBits(JNIEnv*,jobject){return jint(sizeof(off_t)*8U);}
+extern "C" JNIEXPORT jlong JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeZipDatabaseUncompressedSize(JNIEnv*,jobject,jint fd){E e;int status=locate(fd,true,e);if(status)return jlong(status);if(e.usize>uint64_t(INT64_MAX))return jlong(-8);return jlong(e.usize);}
+extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeZipReserveOutput(JNIEnv*,jobject,jint fd,jlong bytes){if(fd<0||bytes<0)return -1;if(::ftruncate(fd,0)!=0)return -7;return reserveOutputFile(fd,uint64_t(bytes));}

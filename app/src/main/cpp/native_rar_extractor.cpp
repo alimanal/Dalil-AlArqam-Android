@@ -15,22 +15,102 @@
 #include "sha256.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
+#include <condition_variable>
 #include <cstdint>
 #include <cwctype>
+#include <deque>
+#include <fcntl.h>
 #include <limits>
 #include <mutex>
 #include <new>
 #include <string>
+#include <zlib.h>
+#include <thread>
+#include <utility>
+#include <vector>
 #include <sys/types.h>
 #include <unistd.h>
 
 static_assert(sizeof(off_t) >= 8, "UnRAR Android build must use 64-bit file offsets.");
 
 namespace {
-constexpr uint64_t kCallbackChunkLimit = 1024ULL * 1024ULL;
+constexpr uint64_t kCallbackChunkLimit = 8ULL * 1024ULL * 1024ULL;
+constexpr uint64_t kProgressInterval = 32ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaximumDictionaryKiB = 1024ULL * 1024ULL;
+
+template<class T>
+class BoundedQueue {
+public:
+    explicit BoundedQueue(size_t capacity) : capacity_(capacity) {}
+    bool push(T value) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        writable_.wait(lock, [&] { return closed_ || items_.size() < capacity_; });
+        if (closed_) return false;
+        items_.push_back(std::move(value));
+        readable_.notify_one();
+        return true;
+    }
+    bool pop(T& value) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        readable_.wait(lock, [&] { return closed_ || !items_.empty(); });
+        if (items_.empty()) return false;
+        value = std::move(items_.front());
+        items_.pop_front();
+        writable_.notify_one();
+        return true;
+    }
+    void close() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        closed_ = true;
+        readable_.notify_all();
+        writable_.notify_all();
+    }
+    void abort() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        closed_ = true;
+        items_.clear();
+        readable_.notify_all();
+        writable_.notify_all();
+    }
+private:
+    const size_t capacity_;
+    std::mutex mutex_;
+    std::condition_variable readable_, writable_;
+    std::deque<T> items_;
+    bool closed_ = false;
+};
+
+int reserveOutputFile(int fd, uint64_t bytes) {
+    if (bytes == 0U) return 0;
+    if (bytes > static_cast<uint64_t>(INT64_MAX)) return -7;
+    const off_t length = static_cast<off_t>(bytes);
+    int status = 0;
+    do { status = ::posix_fallocate(fd, 0, length); } while (status == EINTR);
+    if (status == 0) return 0;
+    if (status == ENOSYS || status == EOPNOTSUPP || status == EINVAL) {
+        return ::ftruncate(fd, length) == 0 ? 0 : -8;
+    }
+    errno = status;
+    return -8;
+}
+
+bool writeAt(int fd, const unsigned char* data, size_t length, uint64_t offset) {
+    if (offset > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) ||
+        length > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - offset) return false;
+    size_t writtenTotal = 0;
+    while (writtenTotal < length) {
+        const ssize_t written = ::pwrite(
+            fd, data + writtenTotal, length - writtenTotal,
+            static_cast<off_t>(offset + writtenTotal));
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return false;
+        writtenTotal += static_cast<size_t>(written);
+    }
+    return true;
+}
 
 struct ExtractContext {
     JavaVM* vm = nullptr;
@@ -38,24 +118,15 @@ struct ExtractContext {
     jmethodID progressMethod = nullptr;
     int outputFd = -1;
     uint64_t maxOutputBytes = 0;
-    bool prefixReached = false;
+    std::atomic<bool> prefixReached{false};
+    uint64_t submitted = 0;
     uint64_t extracted = 0;
-    uint64_t nextProgress = kCallbackChunkLimit;
+    uint32_t crc32 = 0;
     std::atomic<int> error{0};
-    std::mutex outputMutex;
-    sha256_context digest{};
+    std::mutex callbackMutex;
+    BoundedQueue<std::vector<unsigned char>> outputQueue{2};
+    std::array<unsigned char, SHA256_DIGEST_SIZE> digest{};
 };
-
-bool writeFully(int fd, const unsigned char* data, size_t length) {
-    size_t offset = 0;
-    while (offset < length) {
-        const ssize_t written = ::write(fd, data + offset, length - offset);
-        if (written < 0 && errno == EINTR) continue;
-        if (written <= 0) return false;
-        offset += static_cast<size_t>(written);
-    }
-    return true;
-}
 
 int notifyProgress(ExtractContext* context) {
     if (context->listener == nullptr || context->progressMethod == nullptr) return 0;
@@ -94,73 +165,54 @@ int notifyProgress(ExtractContext* context) {
 int unrarCallback(UINT message, LPARAM userData, LPARAM p1, LPARAM p2) {
     auto* context = reinterpret_cast<ExtractContext*>(static_cast<uintptr_t>(userData));
     if (context == nullptr) return -1;
-
     if (message == UCM_LARGEDICT) {
-        // UnRAR reports dictionary sizes in KiB. Permit dictionaries up to 1 GiB.
         return static_cast<uint64_t>(p1) <= kMaximumDictionaryKiB ? 1 : 0;
     }
-
     if (message == UCM_CHANGEVOLUME) {
-        // SAF extraction currently receives one archive document, not a volume picker.
         return static_cast<int>(p2) == RAR_VOL_NOTIFY ? 1 : -1;
     }
-
     if (message != UCM_PROCESSDATA) return 1;
-    if (context->error != 0) return -1;
+    if (context->error.load() != 0) return -1;
 
     const auto* data = reinterpret_cast<const unsigned char*>(static_cast<uintptr_t>(p1));
     if (data == nullptr || p2 <= 0) {
         context->error = -8;
+        context->outputQueue.abort();
         return -1;
     }
 
-    std::lock_guard<std::mutex> lock(context->outputMutex);
+    std::lock_guard<std::mutex> lock(context->callbackMutex);
     size_t remaining = static_cast<size_t>(p2);
     const unsigned char* cursor = data;
     while (remaining > 0U) {
-        if (context->maxOutputBytes > 0U &&
-            context->extracted >= context->maxOutputBytes) {
-            context->prefixReached = true;
-            return -1; // Stop UnRAR after the requested prefix; do not decode the remainder.
+        if (context->maxOutputBytes > 0U && context->submitted >= context->maxOutputBytes) {
+            context->prefixReached.store(true);
+            return -1;
         }
-        size_t amount = std::min(remaining, static_cast<size_t>(kCallbackChunkLimit));
+        size_t amount = static_cast<size_t>(std::min<uint64_t>(remaining, kCallbackChunkLimit));
         if (context->maxOutputBytes > 0U) {
-            const uint64_t allowed = context->maxOutputBytes - context->extracted;
+            const uint64_t allowed = context->maxOutputBytes - context->submitted;
             amount = static_cast<size_t>(std::min<uint64_t>(amount, allowed));
         }
-        if (context->extracted > std::numeric_limits<uint64_t>::max() - amount) {
+        if (context->submitted > std::numeric_limits<uint64_t>::max() - amount) {
             context->error = -7;
+            context->outputQueue.abort();
             return -1;
         }
-        if (!writeFully(context->outputFd, cursor, amount)) {
-            context->error = -8;
-            return -1;
-        }
-        sha256_process(&context->digest, cursor, amount);
-        context->extracted += amount;
+        std::vector<unsigned char> block(cursor, cursor + amount);
+        if (!context->outputQueue.push(std::move(block))) return -1;
+        context->submitted += amount;
         cursor += amount;
         remaining -= amount;
         if (context->maxOutputBytes > 0U &&
-            context->extracted >= context->maxOutputBytes) {
-            context->prefixReached = true;
+            context->submitted >= context->maxOutputBytes) {
+            context->prefixReached.store(true);
             break;
         }
+        if (context->error.load() != 0) return -1;
     }
-
-    if (context->extracted >= context->nextProgress) {
-        context->nextProgress =
-            context->extracted > std::numeric_limits<uint64_t>::max() - kCallbackChunkLimit
-                ? std::numeric_limits<uint64_t>::max()
-                : context->extracted + kCallbackChunkLimit;
-        const int progressResult = notifyProgress(context);
-        if (progressResult != 0) {
-            context->error = progressResult;
-            return -1;
-        }
-    }
-    return context->prefixReached ? -1 : 1;
+    return context->prefixReached.load() ? -1 : 1;
 }
-
 bool safeEntryName(const std::wstring& rawName) {
     if (rawName.empty()) return false;
     std::wstring name = rawName;
@@ -194,14 +246,12 @@ jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
                      bool databaseOnly, jbyteArray digestOutput, uint64_t maxOutputBytes = 0) {
     if (inputFd < 0 || outputFd < 0 || digestOutput == nullptr ||
         env->GetArrayLength(digestOutput) < SHA256_DIGEST_SIZE) return -1;
-
     if (::lseek(inputFd, 0, SEEK_SET) < 0 || ::lseek(outputFd, 0, SEEK_SET) < 0 ||
         ::ftruncate(outputFd, 0) != 0) return -2;
 
     ExtractContext context;
     context.outputFd = outputFd;
     context.maxOutputBytes = maxOutputBytes;
-    sha256_init(&context.digest);
     if (env->GetJavaVM(&context.vm) != JNI_OK) return -6;
     if (listener != nullptr) {
         context.listener = env->NewGlobalRef(listener);
@@ -216,7 +266,8 @@ jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
         }
     }
 
-    // UnRAR's file API seeks, so use procfs to reopen the already-authorized SAF FD.
+    // UnRAR uses seek/read internally. Its own RAR_SMP decoder remains the producer;
+    // the bounded output queue lets the writer/hash stage progress independently.
     const std::string archivePath = "/proc/self/fd/" + std::to_string(inputFd);
     RAROpenArchiveDataEx openData{};
     openData.ArcName = const_cast<char*>(archivePath.c_str());
@@ -231,12 +282,14 @@ jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
     if (archive == nullptr) {
         if (context.listener != nullptr) env->DeleteGlobalRef(context.listener);
         if (openData.OpenResult == ERAR_NO_MEMORY) return -10;
-        if (openData.OpenResult == ERAR_BAD_PASSWORD || openData.OpenResult == ERAR_MISSING_PASSWORD) return -5;
+        if (openData.OpenResult == ERAR_BAD_PASSWORD ||
+            openData.OpenResult == ERAR_MISSING_PASSWORD) return -5;
         return -3;
     }
 
     jlong result = -9;
     bool selected = false;
+    std::array<unsigned char, SHA256_DIGEST_SIZE> finalDigest{};
     try {
         for (;;) {
             RARHeaderDataEx header{};
@@ -278,53 +331,127 @@ jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
                 break;
             }
 
-            // Combine UnRAR's high and low words; archive entry lengths are 64-bit.
             const uint64_t unpackedSize =
                 (static_cast<uint64_t>(header.UnpSizeHigh) << 32U) |
                 static_cast<uint64_t>(header.UnpSize);
-            (void)unpackedSize;
+            if (unpackedSize > static_cast<uint64_t>(INT64_MAX)) {
+                result = -7;
+                break;
+            }
+            const uint64_t reservation = maxOutputBytes > 0U
+                ? std::min(unpackedSize, maxOutputBytes)
+                : unpackedSize;
+            const int reservationStatus = reserveOutputFile(outputFd, reservation);
+            if (reservationStatus != 0) {
+                result = reservationStatus;
+                break;
+            }
 
             selected = true;
+            std::thread writer;
+            try {
+                writer = std::thread([&context, &finalDigest]() {
+                    sha256_context hash{};
+                    sha256_init(&hash);
+                    uLong runningCrc = ::crc32(0L, Z_NULL, 0);
+                    uint64_t nextProgress = kProgressInterval;
+                    try {
+                        std::vector<unsigned char> block;
+                        while (context.outputQueue.pop(block)) {
+                            if (block.empty()) continue;
+                            if (context.extracted >
+                                static_cast<uint64_t>(INT64_MAX) - block.size()) {
+                                context.error = -7;
+                                context.outputQueue.abort();
+                                break;
+                            }
+                            if (!writeAt(context.outputFd, block.data(), block.size(),
+                                         context.extracted)) {
+                                context.error = -8;
+                                context.outputQueue.abort();
+                                break;
+                            }
+                            sha256_process(&hash, block.data(), block.size());
+                            runningCrc = ::crc32(
+                                runningCrc, block.data(), static_cast<uInt>(block.size()));
+                            context.extracted += block.size();
+                            if (context.listener != nullptr &&
+                                context.extracted >= nextProgress) {
+                                const int progressStatus = notifyProgress(&context);
+                                if (progressStatus != 0) {
+                                    context.error = progressStatus;
+                                    context.outputQueue.abort();
+                                    break;
+                                }
+                                nextProgress = context.extracted >
+                                    std::numeric_limits<uint64_t>::max() - kProgressInterval
+                                    ? std::numeric_limits<uint64_t>::max()
+                                    : context.extracted + kProgressInterval;
+                            }
+                        }
+                    } catch (const std::bad_alloc&) {
+                        context.error = -10;
+                        context.outputQueue.abort();
+                    } catch (...) {
+                        context.error = -11;
+                        context.outputQueue.abort();
+                    }
+                    sha256_done(&hash, finalDigest.data());
+                    context.crc32 = static_cast<uint32_t>(runningCrc);
+                    if (context.error.load() == 0 && context.listener != nullptr &&
+                        context.extracted > 0U) {
+                        const int progressStatus = notifyProgress(&context);
+                        if (progressStatus != 0) context.error = progressStatus;
+                    }
+                });
+            } catch (...) {
+                result = -10;
+                break;
+            }
+
             const int processStatus = RARProcessFile(archive, RAR_EXTRACT, nullptr, nullptr);
-            if (context.prefixReached) {
+            context.outputQueue.close();
+            writer.join();
+
+            if (context.prefixReached.load()) {
                 result = static_cast<jlong>(context.extracted);
-            } else if (context.error != 0) {
-                result = context.error;
+            } else if (context.error.load() != 0) {
+                result = static_cast<jlong>(context.error.load());
             } else if (processStatus == ERAR_SUCCESS) {
-                result = static_cast<jlong>(context.extracted);
+                result = context.extracted == unpackedSize
+                    ? static_cast<jlong>(context.extracted)
+                    : static_cast<jlong>(-14);
             } else if (processStatus == ERAR_NO_MEMORY) {
                 result = -10;
-            } else if (processStatus == ERAR_BAD_PASSWORD || processStatus == ERAR_MISSING_PASSWORD) {
+            } else if (processStatus == ERAR_BAD_PASSWORD ||
+                       processStatus == ERAR_MISSING_PASSWORD) {
                 result = -5;
             } else if (processStatus == ERAR_BAD_DATA) {
-                result = -14; // UnRAR's archive CRC/data-integrity verification failed.
+                result = -14;
             } else {
                 result = -3;
             }
             break;
         }
     } catch (const std::bad_alloc&) {
+        context.outputQueue.abort();
         result = -10;
     } catch (...) {
+        context.outputQueue.abort();
         result = -11;
     }
 
     const int closeStatus = RARCloseArchive(archive);
-    if (context.error != 0) result = context.error;
-    if (result >= 0 && context.extracted > 0U) {
-        const int progressResult = notifyProgress(&context);
-        if (progressResult != 0) result = progressResult;
-    }
+    if (context.error.load() != 0) result = context.error.load();
     if (context.listener != nullptr) env->DeleteGlobalRef(context.listener);
     if (!selected && result == -9) return -9;
     if (result < 0) return result;
-    if (!context.prefixReached && closeStatus != ERAR_SUCCESS) return -3;
-    if (::fsync(outputFd) != 0) return -8;
+    if (!context.prefixReached.load() && closeStatus != ERAR_SUCCESS) return -3;
+    if (::ftruncate(outputFd, static_cast<off_t>(context.extracted)) != 0 ||
+        ::fsync(outputFd) != 0) return -8;
 
-    unsigned char digest[SHA256_DIGEST_SIZE];
-    sha256_done(&context.digest, digest);
     env->SetByteArrayRegion(digestOutput, 0, SHA256_DIGEST_SIZE,
-                            reinterpret_cast<const jbyte*>(digest));
+                            reinterpret_cast<const jbyte*>(finalDigest.data()));
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         return -6;

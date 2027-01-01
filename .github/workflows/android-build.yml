@@ -781,6 +781,7 @@ jobs:
               "RoomSqlCipherMigrationTests",
               "SmsArchiveParallelPipelineSqlCipherTests",
               "NativeRarExtractorInstrumentationTests",
+              "ExternalSqliteExplorerSqlCipherTests",
           )
           missing = [
               name for name in required_classes
@@ -803,6 +804,8 @@ jobs:
           "stageZipFallsBackToLibarchiveWhenNativeEocdDetectionFails",
           "previewsFullSqliteSchemaFromZip64Deflate64WithoutInflatingTheDatabaseTail",
           "extractsZip64StoredSqliteDatabaseThroughNativeArchiveReader",
+              "threeStagePipelineAndPreallocationHandleLargeRar4Rar5Zip64AndDeflate64",
+              "automaticEightTableLogLayoutSearchAndParentLookupsWorkOnSqlCipher",
           )
           missing_methods = [
               name for name in required_methods
@@ -825,9 +828,9 @@ jobs:
           if not summaries:
               raise SystemExit("AndroidJUnitRunner completion summary is missing from logcat.")
           tests, failures, ignored = summaries[-1]
-          if tests < 13:
+          if tests < 15:
               raise SystemExit(
-                  f"Expected at least 13 instrumentation tests including the five native RAR tests, but runner reported {tests}."
+                  f"Expected at least 15 instrumentation tests including large four-format archive pipeline and eight-table SQLCipher explorer tests, but runner reported {tests}."
               )
           if failures or ignored:
               raise SystemExit(

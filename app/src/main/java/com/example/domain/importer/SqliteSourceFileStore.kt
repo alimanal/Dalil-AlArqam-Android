@@ -14,6 +14,10 @@ import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.UUID
 import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import me.zhanghai.android.libarchive.Archive
 import me.zhanghai.android.libarchive.ArchiveEntry
 
@@ -175,59 +179,99 @@ class SqliteSourceFileStore(
                             nextSpaceCheckBytes = nextStorageCheck(bytes)
                         }
                     }
+                    val detectedCompressionMethod = runCatching {
+                        NativeZipExtractor.databaseCompressionMethod(source.fd)
+                    }.getOrNull()
+                    val nativePreferred =
+                        detectedCompressionMethod == 0 ||
+                            detectedCompressionMethod == 8 ||
+                            detectedCompressionMethod == NativeZipExtractor.DEFLATE64_METHOD
+                    // Resolve the ZIP64 central-directory uncompressed size once and
+                    // reserve before decompression. Native methods reserve in C++ itself;
+                    // libarchive uses the Kotlin JNI reservation before its writer starts.
+                    val expectedUncompressedSize = runCatching {
+                        NativeZipExtractor.databaseUncompressedSizeBytes(source.fd)
+                    }.getOrNull()?.takeIf { it > 0L }
+                    if (expectedUncompressedSize != null) {
+                        val freeBytes = availableBytes(context, directory)
+                        check(freeBytes >= expectedUncompressedSize &&
+                            freeBytes - expectedUncompressedSize >= MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
+                            "مساحة التخزين غير كافية لحجز حجم قاعدة البيانات بعد فك ZIP."
+                        }
+                        if (!nativePreferred) {
+                            NativeZipExtractor.reserveOutput(output.fd, expectedUncompressedSize)
+                        }
+                    }
                     fun resetPartialOutput() {
                         output.channel.truncate(0L)
                         output.channel.position(0L)
                         extracted = 0L
                         streamedSha256 = ""
                     }
-                    var usedNativeFallback = false
-                    // libarchive always gets the first attempt. A native ZIP directory
-                    // diagnostic is never allowed to block ordinary ZIP compatibility.
-                    val libarchiveResult = try {
-                        extractZipWithLibarchive(source.fd, output, progress)
-                    } catch (error: Exception) {
-                        if (error is CancellationException) throw error
-                        val fallbackMethod = try {
-                            NativeZipExtractor.databaseCompressionMethod(source.fd)
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (fallbackMethod != NativeZipExtractor.DEFLATE64_METHOD &&
-                            !isDeflate64Unsupported(error)
-                        ) {
-                            throw error
-                        }
-                        resetPartialOutput()
-                        usedNativeFallback = true
-                        ParcelFileDescriptor.dup(output.fd).use { target ->
-                            NativeZipExtractor.extractDatabaseDeflate64(source.fd, target.fd, progress)
-                        }
-                    }
                     val result = if (
-                        !usedNativeFallback &&
-                        libarchiveResult.sizeBytes < MIN_SQLITE_FILE_BYTES
+                        detectedCompressionMethod == 0 ||
+                        detectedCompressionMethod == 8 ||
+                        detectedCompressionMethod == NativeZipExtractor.DEFLATE64_METHOD
                     ) {
-                        val fallbackMethod = try {
-                            NativeZipExtractor.databaseCompressionMethod(source.fd)
-                        } catch (_: Exception) {
-                            null
+                        // Stored, Deflate and Deflate64 use the bounded native
+                        // reader/decompressor/writer pipeline with ZIP64 size checks.
+                        ParcelFileDescriptor.dup(output.fd).use { target ->
+                            NativeZipExtractor.extractDatabaseParallel(
+                                source.fd, target.fd, progress
+                            )
                         }
-                        if (fallbackMethod == NativeZipExtractor.DEFLATE64_METHOD) {
+                    } else {
+                        var usedNativeFallback = false
+                        // libarchive remains the compatibility path for less common ZIP methods.
+                        val libarchiveResult = try {
+                            extractZipWithLibarchive(source.fd, output, progress)
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            val fallbackMethod = try {
+                                NativeZipExtractor.databaseCompressionMethod(source.fd)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (fallbackMethod != NativeZipExtractor.DEFLATE64_METHOD &&
+                                !isDeflate64Unsupported(error)
+                            ) {
+                                throw error
+                            }
                             resetPartialOutput()
                             usedNativeFallback = true
                             ParcelFileDescriptor.dup(output.fd).use { target ->
-                                NativeZipExtractor.extractDatabaseDeflate64(source.fd, target.fd, progress)
+                                NativeZipExtractor.extractDatabaseParallel(
+                                    source.fd, target.fd, progress
+                                )
+                            }
+                        }
+                        if (
+                            !usedNativeFallback &&
+                            libarchiveResult.sizeBytes < MIN_SQLITE_FILE_BYTES
+                        ) {
+                            val fallbackMethod = try {
+                                NativeZipExtractor.databaseCompressionMethod(source.fd)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (fallbackMethod == NativeZipExtractor.DEFLATE64_METHOD) {
+                                resetPartialOutput()
+                                ParcelFileDescriptor.dup(output.fd).use { target ->
+                                    NativeZipExtractor.extractDatabaseParallel(
+                                        source.fd, target.fd, progress
+                                    )
+                                }
+                            } else {
+                                libarchiveResult
                             }
                         } else {
                             libarchiveResult
                         }
-                    } else {
-                        libarchiveResult
                     }
                     extracted = result.sizeBytes
                     streamedSha256 = result.sha256
                     if (extracted > reportedProgressBytes) progress.onProgress(extracted)
+                    output.channel.truncate(extracted)
                     output.fd.sync()
                 }
             }
@@ -556,9 +600,68 @@ class SqliteSourceFileStore(
         var archive = 0L
         var opened = false
         var foundDatabase = false
-        var extracted = 0L
         val digest = MessageDigest.getInstance("SHA-256")
+        val writtenBytes = AtomicLong(0L)
+        val writerFailure = AtomicReference<Throwable?>(null)
+        val availableBuffers = ArrayBlockingQueue<ByteBuffer>(2)
+        val readyBuffers = ArrayBlockingQueue<ByteBuffer>(2)
+        repeat(2) { availableBuffers.put(ByteBuffer.allocateDirect(8 * 1024 * 1024)) }
+        val poison = ByteBuffer.allocateDirect(0)
+        val writer = Thread({
+            var nextProgress = 32L * 1024L * 1024L
+            try {
+                while (true) {
+                    val buffer = readyBuffers.take()
+                    if (buffer === poison) break
+                    val blockBytes = buffer.remaining().toLong()
+                    digest.update(buffer.asReadOnlyBuffer())
+                    while (buffer.hasRemaining()) {
+                        check(output.channel.write(buffer) > 0) {
+                            "توقفت الكتابة أثناء استخراج ZIP."
+                        }
+                    }
+                    val total = writtenBytes.addAndGet(blockBytes)
+                    if (total >= nextProgress) {
+                        progress.onProgress(total)
+                        nextProgress = if (total > Long.MAX_VALUE - 32L * 1024L * 1024L) {
+                            Long.MAX_VALUE
+                        } else {
+                            total + 32L * 1024L * 1024L
+                        }
+                    }
+                    buffer.clear()
+                    availableBuffers.put(buffer)
+                }
+            } catch (error: Throwable) {
+                writerFailure.compareAndSet(null, error)
+            }
+        }, "daleel-zip-output-hash")
+        var writerStarted = false
+
+        fun checkWriter() {
+            val failure = writerFailure.get() ?: return
+            if (failure is CancellationException) throw failure
+            throw IllegalStateException("فشل مسار الكتابة أو حساب بصمة ZIP.", failure)
+        }
+
+        fun takeOutputBuffer(): ByteBuffer {
+            while (true) {
+                checkWriter()
+                val buffer = availableBuffers.poll(100L, TimeUnit.MILLISECONDS)
+                if (buffer != null) return buffer
+            }
+        }
+
+        fun enqueueOutput(buffer: ByteBuffer) {
+            while (true) {
+                checkWriter()
+                if (readyBuffers.offer(buffer, 100L, TimeUnit.MILLISECONDS)) return
+            }
+        }
+
         try {
+            writer.start()
+            writerStarted = true
             archive = Archive.readNew()
             Archive.readSupportFormatZipSeekable(archive)
             Archive.readOpenFileName(
@@ -567,8 +670,9 @@ class SqliteSourceFileStore(
                 COPY_BUFFER_BYTES.toLong()
             )
             opened = true
-            val buffer = ByteBuffer.allocateDirect(COPY_BUFFER_BYTES)
+
             while (true) {
+                checkWriter()
                 val entry = Archive.readNextHeader(archive)
                 if (entry == 0L) break
                 val name = ArchiveEntry.pathnameUtf8(entry)
@@ -587,29 +691,44 @@ class SqliteSourceFileStore(
                     "ملف قاعدة البيانات داخل ZIP مشفر أو يتطلب كلمة مرور."
                 }
                 while (true) {
+                    checkWriter()
+                    val buffer = takeOutputBuffer()
                     buffer.clear()
                     Archive.readData(archive, buffer)
                     val count = buffer.position()
-                    if (count == 0) break
-                    buffer.flip()
-                    digest.update(buffer.asReadOnlyBuffer())
-                    while (buffer.hasRemaining()) {
-                        check(output.channel.write(buffer) > 0) { "توقفت الكتابة أثناء استخراج ZIP." }
+                    if (count == 0) {
+                        availableBuffers.put(buffer)
+                        break
                     }
-                    extracted += count.toLong()
-                    progress.onProgress(extracted)
+                    buffer.flip()
+                    enqueueOutput(buffer)
                 }
             }
-            require(foundDatabase) { "لم يُعثر داخل أرشيف ZIP على ملف .db أو .sqlite أو .sqlite3." }
-            return NativeZipExtractor.ExtractionResult(
-                extracted, digest.digest().joinToString("") { "%02x".format(it) }
-            )
+            checkWriter()
         } finally {
+            if (writerStarted) {
+                if (writer.isAlive) {
+                    while (!readyBuffers.offer(poison, 100L, TimeUnit.MILLISECONDS)) {
+                        if (writerFailure.get() != null || !writer.isAlive) break
+                    }
+                }
+                writer.join()
+            }
             if (archive != 0L) {
                 if (opened) runCatching { Archive.readClose(archive) }
                 runCatching { Archive.readFree(archive) }
             }
         }
+
+        checkWriter()
+        require(foundDatabase) { "لم يُعثر داخل أرشيف ZIP على ملف .db أو .sqlite أو .sqlite3." }
+        val extracted = writtenBytes.get()
+        require(extracted > 0L) { "مدخل قاعدة البيانات في ZIP فارغ." }
+        progress.onProgress(extracted)
+        return NativeZipExtractor.ExtractionResult(
+            extracted,
+            digest.digest().joinToString("") { "%02x".format(it) }
+        )
     }
 
     suspend fun stageRar(

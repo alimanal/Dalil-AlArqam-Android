@@ -1,5 +1,130 @@
 #include "rar.hpp"
 
+#if defined(_UNIX) && defined(FILE_USE_OPEN)
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <condition_variable>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
+#include <sys/stat.h>
+#include <unistd.h>
+
+class FileReadAhead {
+public:
+    explicit FileReadAhead(int fd, uint64_t startOffset)
+        : fd_(fd), nextOffset_(startOffset), worker_(&FileReadAhead::run, this) {}
+
+    ~FileReadAhead() { stop(); }
+
+    ssize_t read(void* destination, size_t requested) {
+        auto* output = static_cast<unsigned char*>(destination);
+        size_t copied = 0;
+        while (copied < requested) {
+            if (currentOffset_ >= current_.size()) {
+                current_.clear();
+                currentOffset_ = 0;
+                if (!pop(current_)) break;
+            }
+            const size_t amount = std::min(requested - copied, current_.size() - currentOffset_);
+            std::memcpy(output + copied, current_.data() + currentOffset_, amount);
+            currentOffset_ += amount;
+            copied += amount;
+        }
+        if (copied > 0) return static_cast<ssize_t>(copied);
+        return error_.load() != 0 ? -1 : 0;
+    }
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopped_.store(true);
+            closed_ = true;
+            readable_.notify_all();
+            writable_.notify_all();
+        }
+        if (worker_.joinable()) worker_.join();
+    }
+
+private:
+    static constexpr size_t kReadAheadBytes = 8U * 1024U * 1024U;
+    static constexpr size_t kRingSlots = 2U;
+
+    bool push(std::vector<unsigned char> block) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        writable_.wait(lock, [&] { return closed_ || queue_.size() < kRingSlots; });
+        if (closed_) return false;
+        queue_.push_back(std::move(block));
+        readable_.notify_one();
+        return true;
+    }
+
+    bool pop(std::vector<unsigned char>& block) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        readable_.wait(lock, [&] { return closed_ || !queue_.empty(); });
+        if (queue_.empty()) return false;
+        block = std::move(queue_.front());
+        queue_.pop_front();
+        writable_.notify_one();
+        return true;
+    }
+
+    void closeQueue() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        closed_ = true;
+        readable_.notify_all();
+        writable_.notify_all();
+    }
+
+    void run() {
+        try {
+            while (!stopped_.load()) {
+                std::vector<unsigned char> block(kReadAheadBytes);
+                size_t filled = 0;
+                while (filled < block.size() && !stopped_.load()) {
+                    const ssize_t count = ::pread(
+                        fd_, block.data() + filled, block.size() - filled,
+                        static_cast<off_t>(nextOffset_ + filled));
+                    if (count < 0 && errno == EINTR) continue;
+                    if (count < 0) {
+                        error_ = errno;
+                        closeQueue();
+                        return;
+                    }
+                    if (count == 0) break;
+                    filled += static_cast<size_t>(count);
+                }
+                if (filled == 0) break;
+                block.resize(filled);
+                if (!push(std::move(block))) break;
+                nextOffset_ += filled;
+                if (filled < kReadAheadBytes) break;
+            }
+        } catch (...) {
+            error_ = ENOMEM;
+        }
+        closeQueue();
+    }
+
+    const int fd_;
+    uint64_t nextOffset_;
+    std::atomic<bool> stopped_{false};
+    std::atomic<int> error_{0};
+    std::mutex mutex_;
+    std::condition_variable readable_, writable_;
+    std::deque<std::vector<unsigned char>> queue_;
+    bool closed_ = false;
+    std::vector<unsigned char> current_;
+    size_t currentOffset_ = 0;
+    std::thread worker_;
+};
+#endif
+
 File::File()
 {
   hFile=FILE_BAD_HANDLE;
@@ -24,6 +149,9 @@ File::File()
 
 File::~File()
 {
+#ifdef _UNIX
+  ResetReadAhead();
+#endif
   if (hFile!=FILE_BAD_HANDLE && !SkipClose)
     if (NewFile)
       Delete();
@@ -34,6 +162,10 @@ File::~File()
 
 void File::operator = (File &SrcFile)
 {
+#ifdef _UNIX
+  ResetReadAhead();
+  ReadAhead=std::move(SrcFile.ReadAhead);
+#endif
   hFile=SrcFile.hFile;
   NewFile=SrcFile.NewFile;
   LastWrite=SrcFile.LastWrite;
@@ -46,6 +178,9 @@ void File::operator = (File &SrcFile)
 
 bool File::Open(const std::wstring &Name,uint Mode)
 {
+#ifdef _UNIX
+  ResetReadAhead();
+#endif
   ErrorType=FILE_SUCCESS;
   FileHandle hNewFile;
   bool OpenShared=File::OpenShared || (Mode & FMF_OPENSHARED)!=0;
@@ -248,6 +383,9 @@ bool File::WCreate(const std::wstring &Name,uint Mode)
 
 bool File::Close()
 {
+#ifdef _UNIX
+  ResetReadAhead();
+#endif
   bool Success=true;
 
   if (hFile!=FILE_BAD_HANDLE)
@@ -305,6 +443,9 @@ bool File::Rename(const std::wstring &NewName)
 
 bool File::Write(const void *Data,size_t Size)
 {
+#ifdef _UNIX
+  ResetReadAhead();
+#endif
   if (Size==0)
     return true;
   if (HandleType==FILE_HANDLESTD)
@@ -501,6 +642,37 @@ int File::DirectRead(void *Data,size_t Size)
   return Read;
 #else
 #ifdef FILE_USE_OPEN
+#if defined(_UNIX)
+  if (HandleType==FILE_HANDLENORMAL)
+  {
+    struct stat FileStat;
+    if (fstat(hFile,&FileStat)==0 && S_ISREG(FileStat.st_mode))
+    {
+      if (ReadAhead==nullptr)
+      {
+        const off_t CurrentOffset=lseek(hFile,0,SEEK_CUR);
+        if (CurrentOffset<0)
+          return -1;
+        try
+        {
+          ReadAhead=std::make_shared<FileReadAhead>(hFile,static_cast<uint64_t>(CurrentOffset));
+        }
+        catch (...)
+        {
+          const ssize_t FallbackRead=read(hFile,Data,Size);
+          return FallbackRead<0 ? -1:static_cast<int>(FallbackRead);
+        }
+      }
+      const ssize_t ReadSize=ReadAhead->read(Data,Size);
+      if (ReadSize>0 && lseek(hFile,ReadSize,SEEK_CUR)==-1)
+      {
+        ResetReadAhead();
+        return -1;
+      }
+      return static_cast<int>(ReadSize);
+    }
+  }
+#endif
   ssize_t ReadSize=read(hFile,Data,Size);
   if (ReadSize==-1)
     return -1;
@@ -521,6 +693,13 @@ int File::DirectRead(void *Data,size_t Size)
 }
 
 
+#ifdef _UNIX
+void File::ResetReadAhead()
+{
+  ReadAhead.reset();
+}
+#endif
+
 void File::Seek(int64 Offset,int Method)
 {
   if (!RawSeek(Offset,Method) && AllowExceptions)
@@ -530,6 +709,9 @@ void File::Seek(int64 Offset,int Method)
 
 bool File::RawSeek(int64 Offset,int Method)
 {
+#ifdef _UNIX
+  ResetReadAhead();
+#endif
   if (hFile==FILE_BAD_HANDLE)
     return true;
   if (!IsSeekable()) // To extract archives from stdin with -si.
@@ -655,6 +837,9 @@ void File::PutByte(byte Byte)
 
 bool File::Truncate()
 {
+#ifdef _UNIX
+  ResetReadAhead();
+#endif
 #ifdef _WIN_ALL
   return SetEndOfFile(hFile)!=FALSE;
 #else

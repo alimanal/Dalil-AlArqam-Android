@@ -27,6 +27,52 @@ import kotlinx.coroutines.runBlocking
 @RunWith(AndroidJUnit4::class)
 class NativeRarExtractorInstrumentationTests {
     @Test
+    fun threeStagePipelineAndPreallocationHandleLargeRar4Rar5Zip64AndDeflate64() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "three-stage-large-" + System.nanoTime()).apply { mkdirs() }
+        val payload = ByteArray(34 * 1024 * 1024) { index ->
+            ((index * 31 + 7) and 0xff).toByte()
+        }
+        val expectedHash = sha256(payload)
+        val store = SqliteSourceFileStore(context.contentResolver, context.filesDir, context)
+
+        suspend fun verify(name: String, bytes: ByteArray) {
+            val archive = File(root, name)
+            archive.writeBytes(bytes)
+            val progress = java.util.concurrent.CopyOnWriteArrayList<Long>()
+            val staged = store.stage(Uri.fromFile(archive)) { progress.add(it) }
+            try {
+                assertEquals(payload.size.toLong(), staged.sizeBytes)
+                assertEquals(expectedHash, staged.sha256)
+                assertTrue(staged.file.readBytes().contentEquals(payload))
+                val updates = progress.toList()
+                assertTrue("Large extraction must emit progress.", updates.isNotEmpty())
+                assertTrue("Progress must be strictly monotonic.", updates.zipWithNext().all { it.first < it.second })
+                assertTrue("Progress callback must cross the 32 MiB batch threshold.", updates.any { it >= 32L * 1024L * 1024L })
+            } finally {
+                store.delete(staged.file)
+                archive.delete()
+            }
+        }
+
+        try {
+            verify("large-rar4.rar", rar4Stored("nested/logsdb.db", payload))
+            verify("large-rar5.rar", rar5Stored("nested/logsdb.db", payload))
+            verify("large-zip64-stored.zip", zip64Stored("nested/logsdb.db", payload))
+            val standardDeflate = ByteArrayOutputStream()
+            ZipOutputStream(standardDeflate).use { zip ->
+                zip.putNextEntry(ZipEntry("nested/logsdb.db"))
+                zip.write(payload)
+                zip.closeEntry()
+            }
+            verify("large-deflate.zip", standardDeflate.toByteArray())
+            verify("large-zip64-deflate64.zip", zip64Deflate64("nested/logsdb.db", payload))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun nativeEngineRegistersRar4Rar5And64BitArchiveSizes() {
         val capabilities = NativeRarExtractor.formatCapabilities()
         assertTrue("RAR4 reader must be linked into the native engine.", capabilities and 1 != 0)

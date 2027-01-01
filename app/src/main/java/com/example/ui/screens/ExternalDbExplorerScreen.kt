@@ -13,6 +13,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +47,8 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
     var page by remember { mutableStateOf<ExternalSqliteExplorerRepository.TablePage?>(null) }
     var searchHits by remember { mutableStateOf<List<ExternalSqliteExplorerRepository.SearchHit>>(emptyList()) }
     var details by remember { mutableStateOf<ExternalSqliteExplorerRepository.RecordDetails?>(null) }
+    var searchMode by remember { mutableStateOf(ExternalSqliteExplorerRepository.SearchMode.ALL) }
+    var searchModeMenuExpanded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -76,7 +81,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
         }
     }
 
-    LaunchedEffect(searchText, selectedSource, schema, passphrase) {
+    LaunchedEffect(searchText, selectedSource, schema, passphrase, searchMode) {
         val source = selectedSource
         val currentSchema = schema
         val query = searchText.trim()
@@ -90,7 +95,8 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                     source,
                     currentSchema,
                     query,
-                    passphrase.takeIf { source.encrypted }
+                    passphrase.takeIf { source.encrypted },
+                    mode = searchMode
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -169,18 +175,64 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
             val currentSchema = schema
             val source = selectedSource
             if (currentSchema != null && source != null) {
+                OutlinedButton(
+                    onClick = {
+                        runTask {
+                            schema = ExternalSqliteExplorerRepository.inspect(
+                                source, passphrase.takeIf { source.encrypted }
+                            )
+                            selectedTable = null
+                            page = null
+                            details = null
+                            searchHits = emptyList()
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("اكتشاف وربط جميع الجداول والعلاقات تلقائياً") }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { searchModeMenuExpanded = true }) {
+                        Text("نطاق البحث: ${searchMode.title}")
+                    }
+                    DropdownMenu(
+                        expanded = searchModeMenuExpanded,
+                        onDismissRequest = { searchModeMenuExpanded = false }
+                    ) {
+                        ExternalSqliteExplorerRepository.SearchMode.values().forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(mode.title) },
+                                onClick = {
+                                    searchMode = mode
+                                    searchModeMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${currentSchema.tables.size} جداول • ${currentSchema.relationships.size} روابط",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 OutlinedTextField(
                     value = searchText,
                     onValueChange = { searchText = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("بحث فوري في جميع الأعمدة المفهرسة") },
+                    label = { Text("بحث في الفهارس الأصلية حسب النطاق المختار") },
                     singleLine = true
                 )
                 Button(
                     onClick = {
                         runTask {
                             searchHits = ExternalSqliteExplorerRepository.searchIndexed(
-                                source, currentSchema, searchText, passphrase.takeIf { source.encrypted }
+                                source, currentSchema, searchText,
+                                passphrase.takeIf { source.encrypted }, mode = searchMode
                             )
                         }
                     },
