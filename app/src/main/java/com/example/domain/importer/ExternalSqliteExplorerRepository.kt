@@ -163,7 +163,8 @@ object ExternalSqliteExplorerRepository {
             val definitions = mutableListOf<Pair<String, String>>()
             database.rawQuery(
                 "SELECT name, COALESCE(sql, '') FROM sqlite_master " +
-                    "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                    "WHERE type='table' AND name NOT LIKE 'sqlite_%' " +
+                    "AND name <> 'android_metadata' ORDER BY name",
                 null
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -271,7 +272,8 @@ object ExternalSqliteExplorerRepository {
                 val tableDefinitions = mutableListOf<Pair<String, String>>()
                 db.query(
                     "SELECT name, COALESCE(sql, '') FROM sqlite_master " +
-                        "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                        "WHERE type='table' AND name NOT LIKE 'sqlite_%' " +
+                    "AND name <> 'android_metadata' ORDER BY name",
                     null
                 ).use { cursor ->
                     while (cursor.moveToNext()) {

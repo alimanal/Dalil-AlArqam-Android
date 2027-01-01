@@ -188,6 +188,7 @@ class ExternalSqliteExplorerRepositoryTests {
         )
         val schema = ExternalSqliteExplorerRepository.inspect(source)
         assertEquals(8, schema.tables.size)
+        assertTrue(schema.tables.none { it.name.equals("android_metadata", ignoreCase = true) })
         assertTrue(schema.tables.map { it.name }.toSet().containsAll(
             setOf("companys_numbers", "rowdata", "contacts_numbers", "contacts_nambers2",
                 "numbers_logs", "search_logs", "sources", "sources_data")
