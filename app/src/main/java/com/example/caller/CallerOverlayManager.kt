@@ -274,7 +274,10 @@ object CallerOverlayManager {
                 }
                 linkedDetailsScroll.addView(linkedDetailsList)
                 val linkedDetailsToggle = TextView(appCtx).apply {
-                    text = "عرض كل البيانات المرتبطة من قاعدة SQLite (${result.externalRelationshipDetails.size})"
+                    text = appCtx.getString(
+                        R.string.caller_overlay_external_details_show,
+                        result.externalRelationshipDetails.size
+                    )
                     setTextColor(DaleelV2AccentDark.toArgb())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(null, Typeface.BOLD)
@@ -283,9 +286,12 @@ object CallerOverlayManager {
                         val showing = linkedDetailsScroll.visibility != View.VISIBLE
                         linkedDetailsScroll.visibility = if (showing) View.VISIBLE else View.GONE
                         text = if (showing) {
-                            "إخفاء البيانات المرتبطة"
+                            appCtx.getString(R.string.caller_overlay_external_details_hide)
                         } else {
-                            "عرض كل البيانات المرتبطة من قاعدة SQLite (${result.externalRelationshipDetails.size})"
+                            appCtx.getString(
+                                R.string.caller_overlay_external_details_show,
+                                result.externalRelationshipDetails.size
+                            )
                         }
                         runCatching { wm.updateViewLayout(container, params) }
                             .fold(onSuccess = {}, onFailure = {})

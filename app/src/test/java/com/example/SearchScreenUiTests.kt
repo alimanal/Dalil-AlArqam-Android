@@ -901,7 +901,7 @@ class SearchScreenUiTests {
                 )
             )
         )
-        var opened: Triple<Long, String, Long>? = null
+        val opened = mutableStateOf<Triple<Long, String, Long>?>(null)
         composeRule.setContent {
             DaleelTheme {
                 SearchScreen(
@@ -914,7 +914,7 @@ class SearchScreenUiTests {
                     onNavigate = {},
                     mode = SearchScreenMode.PHONE,
                     onOpenExternalRecord = { sourceId, table, rowId ->
-                        opened = Triple(sourceId, table, rowId)
+                        opened.value = Triple(sourceId, table, rowId)
                     }
                 )
             }
@@ -927,9 +927,13 @@ class SearchScreenUiTests {
         composeRule.onNodeWithText("Alice", substring = true).assertExists()
         composeRule.onNodeWithText("phone_accounts: 777100006 accounts payload").assertExists()
         composeRule.onNodeWithText("phone_more_data_row: extra device data").assertExists()
-        composeRule.onNodeWithTag("search_open_external_record_77_contacts_nambers_201")
-            .performClick()
-        assertEquals(Triple(77L, "contacts_nambers", 201L), opened)
+        val openRecordButton =
+            composeRule.onNodeWithTag("search_open_external_record_77_contacts_nambers_201")
+                .assertIsDisplayed()
+                .assertHasClickAction()
+        openRecordButton.performClick()
+        composeRule.waitForIdle()
+        assertEquals(Triple(77L, "contacts_nambers", 201L), opened.value)
     }
 
 
