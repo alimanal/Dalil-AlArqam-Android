@@ -328,6 +328,9 @@ fun DaleelRootApp(
 
         var pendingSearchCarrierFilter by rememberSaveable { mutableStateOf(SearchCarrierFilter.ALL) }
         var pendingPhoneSearch by rememberSaveable { mutableStateOf<String?>(null) }
+        var pendingExternalExplorerTarget by remember {
+            mutableStateOf<com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget?>(null)
+        }
         var skipSearchClearForReverseLookup by remember { mutableStateOf(false) }
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
@@ -805,6 +808,13 @@ fun DaleelRootApp(
                                     onNavigate = { navigateTo(it, clearSearchQuery = false) },
                                     mode = SearchScreenMode.NAME,
                                     initialCarrierFilter = pendingSearchCarrierFilter,
+                                    onOpenExternalRecord = { sourceId, table, rowId ->
+                                        pendingExternalExplorerTarget =
+                                            com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget(
+                                                sourceId, table, rowId
+                                            )
+                                        navigateTo(AppRoute.ExternalDbExplorer, clearSearchQuery = false)
+                                    },
                                     onReversePhoneLookup = { normalizedPhone ->
                                         skipSearchClearForReverseLookup = true
                                         pendingPhoneSearch = normalizedPhone
@@ -844,6 +854,13 @@ fun DaleelRootApp(
                                     onOpenSmsPhoneLink = { association, phone ->
                                         smsVm.openLinkedSmsConversation(association, phone)
                                         navigateTo(AppRoute.SmsAssociationSearch, clearSearchQuery = false)
+                                    },
+                                    onOpenExternalRecord = { sourceId, table, rowId ->
+                                        pendingExternalExplorerTarget =
+                                            com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget(
+                                                sourceId, table, rowId
+                                            )
+                                        navigateTo(AppRoute.ExternalDbExplorer, clearSearchQuery = false)
                                     }
                                 )
                             }
@@ -1189,7 +1206,15 @@ fun DaleelRootApp(
 
                             composable<AppRoute.ExternalDbExplorer> {
                                 val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
-                                ExternalDbExplorerScreen(sources = externalSqliteSources)
+                                ExternalDbExplorerScreen(
+                                    sources = externalSqliteSources,
+                                    initialTarget = pendingExternalExplorerTarget,
+                                    onLoadInitialRecord = { sourceId, table, rowId ->
+                                        val snapshot = importVm.loadExternalExplorerRecord(sourceId, table, rowId)
+                                        snapshot.schema to snapshot.details
+                                    },
+                                    onInitialTargetConsumed = { pendingExternalExplorerTarget = null }
+                                )
                             }
 
                             composable<AppRoute.InvalidNumbers> {

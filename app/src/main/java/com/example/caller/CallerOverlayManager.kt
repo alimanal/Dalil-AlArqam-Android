@@ -247,6 +247,53 @@ object CallerOverlayManager {
                 container.addView(operatorRow)
             }
 
+            if (result.externalRelationshipDetails.isNotEmpty()) {
+                val linkedDetailsScroll = ScrollView(appCtx).apply {
+                    visibility = View.GONE
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(168)
+                    ).apply { topMargin = dp(6) }
+                }
+                val linkedDetailsList = LinearLayout(appCtx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    background = GradientDrawable().apply {
+                        setColor(DaleelV2BackgroundDark.copy(alpha = 0.18f).toArgb())
+                        cornerRadius = dp(12).toFloat()
+                    }
+                }
+                result.externalRelationshipDetails.take(240).forEach { detail ->
+                    TextView(appCtx).apply {
+                        text = detail
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        setPadding(0, dp(2), 0, dp(2))
+                    }.also(linkedDetailsList::addView)
+                }
+                linkedDetailsScroll.addView(linkedDetailsList)
+                val linkedDetailsToggle = TextView(appCtx).apply {
+                    text = "عرض كل البيانات المرتبطة من قاعدة SQLite (${result.externalRelationshipDetails.size})"
+                    setTextColor(DaleelV2AccentDark.toArgb())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(8), 0, dp(2))
+                    setOnClickListener {
+                        val showing = linkedDetailsScroll.visibility != View.VISIBLE
+                        linkedDetailsScroll.visibility = if (showing) View.VISIBLE else View.GONE
+                        text = if (showing) {
+                            "إخفاء البيانات المرتبطة"
+                        } else {
+                            "عرض كل البيانات المرتبطة من قاعدة SQLite (${result.externalRelationshipDetails.size})"
+                        }
+                        runCatching { wm.updateViewLayout(container, params) }
+                            .fold(onSuccess = {}, onFailure = {})
+                    }
+                }
+                container.addView(linkedDetailsToggle)
+                container.addView(linkedDetailsScroll)
+            }
+
             val othersCount = (result.namesByFrequency.size - 1).coerceAtLeast(0)
             if (result.namesByFrequency.size > 1) {
                 val expandedScroll = ScrollView(appCtx).apply {

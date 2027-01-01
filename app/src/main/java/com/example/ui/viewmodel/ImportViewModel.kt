@@ -195,6 +195,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    suspend fun loadExternalExplorerRecord(
+        sourceId: Long,
+        table: String,
+        rowId: Long
+    ): com.example.domain.importer.ExternalSqliteSourceRepository.ExplorerRecordSnapshot =
+        app.container.externalSqliteSources.loadExplorerRecord(sourceId, table, rowId)
+
     fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {

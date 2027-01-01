@@ -880,7 +880,8 @@ fun SearchScreen(
     initialCarrierFilter: SearchCarrierFilter = SearchCarrierFilter.ALL,
     onReversePhoneLookup: (String) -> Unit = {},
     smsPhoneLink: SmsArchiveAssociation? = null,
-    onOpenSmsPhoneLink: (SmsArchiveAssociation, String) -> Unit = { _, _ -> }
+    onOpenSmsPhoneLink: (SmsArchiveAssociation, String) -> Unit = { _, _ -> },
+    onOpenExternalRecord: (Long, String, Long) -> Unit = { _, _, _ -> }
 ) {
     var groupedMode by rememberSaveable { mutableStateOf(true) }
     var showSearchOptions by rememberSaveable { mutableStateOf(false) }
@@ -896,6 +897,21 @@ fun SearchScreen(
     val resultGridState = rememberLazyGridState()
     val filteredInternalResults = response?.internalDirectoryResults.orEmpty()
         .filter { matchesCarrierFilter(it.rawPhone, selectedCarrierFilter) }
+    val filteredExternalRelationalResults = response?.externalRelationalResults.orEmpty()
+        .filter { match ->
+            if (selectedCarrierFilter == SearchCarrierFilter.ALL) {
+                true
+            } else {
+                val records = listOf(match.details.record) + match.details.related.flatMap { it.records }
+                records.any { record ->
+                    record.fields.any { (column, value) ->
+                        column in setOf("number", "phones", "sim_numbers") &&
+                            !value.isNullOrBlank() &&
+                            matchesCarrierFilter(value, selectedCarrierFilter)
+                    }
+                }
+            }
+        }
     val filteredExternalNameResults = response?.externalNameResults.orEmpty()
         .filter { matchesCarrierFilter(it.phone, selectedCarrierFilter) }
     val filteredExternalPhoneResults = response?.externalPhoneResults.orEmpty()
@@ -1155,7 +1171,7 @@ fun SearchScreen(
         } else {
             val count = (if (groupedMode) filteredGroupedResults.size else filteredIndividualResults.size) +
                 filteredExternalPhoneResults.size + filteredExternalNameResults.size +
-                filteredInternalResults.size
+                filteredInternalResults.size + filteredExternalRelationalResults.size
             item(key = "result_count_header", span = { GridItemSpan(maxLineSpan) }) {
                 Box(modifier = Modifier.fillMaxWidth().testTag("search_results_list")) {
                     DaleelSectionHeader(
@@ -1174,6 +1190,101 @@ fun SearchScreen(
                 }
             } else {
                     var nextResultNumber = 1
+                    if (filteredExternalRelationalResults.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            DaleelSectionHeader(title = "البيانات المرتبطة من قواعد SQLite")
+                        }
+                        val resultStartNumber = nextResultNumber
+                        nextResultNumber += filteredExternalRelationalResults.size
+                        itemsIndexed(
+                            filteredExternalRelationalResults,
+                            key = { index, match ->
+                                "relational|${match.sourceId}|${match.hit.table}|${match.hit.rowId}|$index"
+                            },
+                            span = { _, _ -> GridItemSpan(maxLineSpan) }
+                        ) { index, match ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = DaleelShapes.large,
+                                border = daleelCardBorder(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f)
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "${resultStartNumber + index}.",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            match.details.record.table,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        DaleelBadge(text = "SQLite", variant = DaleelBadgeVariant.Neutral)
+                                    }
+                                    Text(
+                                        "المصدر: ${match.sourceName} • ${match.hit.column}: ${match.hit.value.orEmpty()}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    match.details.record.fields.forEach { (column, value) ->
+                                        Text(
+                                            "$column: ${value ?: "—"}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    match.details.related.forEach { section ->
+                                        Text(
+                                            section.title,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        section.records.forEach { record ->
+                                            Text(
+                                                "${record.table} • ROWID ${record.rowId}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            record.fields.forEach { (column, value) ->
+                                                Text(
+                                                    "$column: ${value ?: "—"}",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            onOpenExternalRecord(
+                                                match.sourceId,
+                                                match.details.record.table,
+                                                match.details.record.rowId
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth().testTag(
+                                            "search_open_external_record_${match.sourceId}_${match.details.record.table}_${match.details.record.rowId}"
+                                        )
+                                    ) {
+                                        Text("فتح السجل بكامل روابطه")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (filteredInternalResults.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
                         val resultStartNumber = nextResultNumber

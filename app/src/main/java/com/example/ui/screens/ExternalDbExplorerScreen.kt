@@ -59,7 +59,14 @@ private enum class ExternalExplorerTab(val title: String) {
  * so its content starts exactly below the shared app bar.
  */
 @Composable
-fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
+fun ExternalDbExplorerScreen(
+    sources: List<ExternalSqliteSourceEntity>,
+    initialTarget: ExternalSqliteExplorerRepository.RecordTarget? = null,
+    onLoadInitialRecord: suspend (Long, String, Long) ->
+        Pair<ExternalSqliteExplorerRepository.Schema, ExternalSqliteExplorerRepository.RecordDetails> =
+        { _, _, _ -> throw IllegalStateException("تعذر تحميل السجل المرتبط من المستودع.") },
+    onInitialTargetConsumed: () -> Unit = {}
+) {
     var selectedSource by remember { mutableStateOf<ExternalSqliteSourceEntity?>(null) }
     var schema by remember { mutableStateOf<ExternalSqliteExplorerRepository.Schema?>(null) }
     var passphrase by remember { mutableStateOf("") }
@@ -131,6 +138,38 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                 tableName,
                 passphrase.takeIf { source.encrypted }
             )
+        }
+    }
+
+    LaunchedEffect(initialTarget, sources) {
+        val target = initialTarget ?: return@LaunchedEffect
+        // The source Flow starts empty before Room emits its first snapshot; wait for it.
+        if (sources.isEmpty()) return@LaunchedEffect
+        val source = sources.firstOrNull { it.id == target.sourceId }
+        if (source == null) {
+            error = "قاعدة البيانات المطلوبة لم تعد مسجلة."
+            onInitialTargetConsumed()
+            return@LaunchedEffect
+        }
+        selectedSource = source
+        selectedTable = target.table
+        selectedTab = ExternalExplorerTab.TABLES
+        page = null
+        details = null
+        busy = true
+        error = null
+        try {
+            val (loadedSchema, loadedDetails) =
+                onLoadInitialRecord(target.sourceId, target.table, target.rowId)
+            schema = loadedSchema
+            details = loadedDetails
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message ?: "تعذر فتح السجل المحدد."
+        } finally {
+            busy = false
+            onInitialTargetConsumed()
         }
     }
 

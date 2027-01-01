@@ -499,9 +499,6 @@ class SearchEngine(
         } else {
             emptyList()
         }
-        val comprehensiveRecords = comprehensiveMatches.flatMap { match ->
-            listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records }
-        }
         val comprehensiveNames = comprehensiveMatches.flatMap { match ->
             (listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records })
                 .flatMap { record ->
