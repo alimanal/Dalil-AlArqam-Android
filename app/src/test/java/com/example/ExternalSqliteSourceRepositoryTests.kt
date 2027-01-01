@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.importer.ExternalSqliteSourceRepository
+import com.example.domain.search.SearchEngine
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteJoinMode
@@ -739,6 +740,100 @@ class ExternalSqliteSourceRepositoryTests {
         }
     }
 
+
+    @Test
+    fun unifiedSearchAndCallerLookupIncludeIndexedEightTableRelationalRecords() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "unified-eight-table-search.db")
+        sourceFile.delete()
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+            db.execSQL("CREATE TABLE companys_numbers(number TEXT PRIMARY KEY, names TEXT, sim_numbers TEXT, imsi_number TEXT, imei_number TEXT, card_number TEXT, card_type TEXT, activation_date TEXT, activation_address TEXT, activation_state TEXT)")
+            db.execSQL("CREATE INDEX idx_company_number ON companys_numbers(number)")
+            db.execSQL("CREATE INDEX idx_company_names ON companys_numbers(names)")
+            db.execSQL("CREATE TABLE rowdata(id INTEGER PRIMARY KEY, phone_accounts TEXT, phone_more_data_row TEXT, phone_serial TEXT, sim_imei TEXT, created_at TEXT, sim TEXT)")
+            db.execSQL("CREATE INDEX idx_rowdata_accounts ON rowdata(phone_accounts)")
+            db.execSQL("CREATE TABLE contacts_nambers(id INTEGER PRIMARY KEY, phones TEXT, name TEXT, sim_imei TEXT, phone_serial TEXT, imsi TEXT, sim TEXT, created_at TEXT, row_data_id INTEGER)")
+            db.execSQL("CREATE INDEX index_contacts_nambers_phones ON contacts_nambers(phones)")
+            db.execSQL("CREATE INDEX index_contacts_nambers_name ON contacts_nambers(name)")
+            db.execSQL("CREATE INDEX index_contacts_nambers_phone_serial ON contacts_nambers(phone_serial)")
+            db.execSQL("CREATE INDEX idx_contacts_row_data ON contacts_nambers(row_data_id)")
+            db.execSQL("CREATE TABLE contacts_nambers2(id INTEGER PRIMARY KEY, phones TEXT, name TEXT, sim_imei TEXT, phone_serial TEXT, imsi TEXT, sim TEXT, created_at TEXT, row_data_id INTEGER)")
+            db.execSQL("CREATE INDEX idx_contacts2_phones ON contacts_nambers2(phones)")
+            db.execSQL("CREATE INDEX idx_contacts2_row_data ON contacts_nambers2(row_data_id)")
+            db.execSQL("CREATE TABLE nambers_logs(id INTEGER PRIMARY KEY, search_field TEXT, sim_imei TEXT, phone_serial TEXT, imsi TEXT, sim TEXT, created_at TEXT, row_data_id INTEGER)")
+            db.execSQL("CREATE INDEX idx_nambers_logs_search_field ON nambers_logs(search_field)")
+            db.execSQL("CREATE INDEX idx_nambers_logs_rowdata ON nambers_logs(row_data_id)")
+            db.execSQL("CREATE TABLE search_logs(id INTEGER PRIMARY KEY, search_field TEXT, sim_imei TEXT, phone_serial TEXT, imsi TEXT, sim TEXT, created_at TEXT, row_data_id INTEGER)")
+            db.execSQL("CREATE INDEX idx_search_logs_search_field ON search_logs(search_field)")
+            db.execSQL("CREATE INDEX idx_search_logs_rowdata ON search_logs(row_data_id)")
+            db.execSQL("CREATE TABLE sources(source_code TEXT PRIMARY KEY, source TEXT)")
+            db.execSQL("CREATE UNIQUE INDEX idx_sources_code ON sources(source_code)")
+            db.execSQL("CREATE TABLE sources_data(id INTEGER PRIMARY KEY, number TEXT, name TEXT, rource_code TEXT, date TEXT, note TEXT)")
+            db.execSQL("CREATE INDEX idx_sources_data_number ON sources_data(number)")
+            db.execSQL("CREATE INDEX idx_sources_data_rource_code ON sources_data(rource_code)")
+
+            db.execSQL("INSERT INTO companys_numbers VALUES('777900001','شركة الاختبار','777900002','IMSI-001','IMEI-001','CARD-001','NATIONAL','2026-01-01','صنعاء','ACTIVE')")
+            db.execSQL("INSERT INTO rowdata VALUES(101,'777100006 accounts payload','extra data','SERIAL-001','IMEI-001','2026-01-02','SIM-001')")
+            db.execSQL("INSERT INTO contacts_nambers VALUES(201,'777100001','Alice','IMEI-001','SERIAL-001','IMSI-001','SIM-001','2026-01-03',101)")
+            db.execSQL("INSERT INTO contacts_nambers2 VALUES(202,'777100002','Bob','IMEI-001','SERIAL-001','IMSI-001','SIM-001','2026-01-04',101)")
+            db.execSQL("INSERT INTO nambers_logs VALUES(301,'777100003','IMEI-001','SERIAL-001','IMSI-001','SIM-001','2026-01-05',101)")
+            db.execSQL("INSERT INTO search_logs VALUES(302,'777100005','IMEI-001','SERIAL-001','IMSI-001','SIM-001','2026-01-06',101)")
+            db.execSQL("INSERT INTO sources VALUES('SRC-001','Imported operator database')")
+            db.execSQL("INSERT INTO sources_data VALUES(401,'777100004','Carol','SRC-001','2026-01-07','Source-linked note')")
+        }
+
+        val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val repository = ExternalSqliteSourceRepository(
+                context.contentResolver,
+                room,
+                context,
+                File(context.cacheDir, "unified-eight-table-source-store").apply { mkdirs() }
+            )
+            repository.registerExplorerOnlyStagedFile(
+                stagedFile = sourceFile,
+                contentHash = sha256(sourceFile),
+                sizeBytes = sourceFile.length(),
+                displayName = "logsdb.db"
+            )
+            val engine = SearchEngine(
+                directoryDao = room.directoryDao(),
+                exceptionDao = room.exceptionDao(),
+                externalSqliteSources = repository,
+                internalDirectoryDao = room.internalDirectoryDao()
+            )
+
+            val response = engine.search("777100001")
+            val relational = response.externalRelationalResults.first {
+                it.hit.table == "contacts_nambers" && it.hit.value == "777100001"
+            }
+            val searchRecords = listOf(relational.details.record) +
+                relational.details.related.flatMap { it.records }
+            assertEquals("Alice", relational.details.record.fields.toMap()["name"])
+            assertTrue(searchRecords.any { it.table == "rowdata" &&
+                it.fields.toMap()["phone_accounts"] == "777100006 accounts payload" })
+            assertTrue(searchRecords.any { it.table == "contacts_nambers2" &&
+                it.fields.toMap()["name"] == "Bob" })
+            assertTrue(searchRecords.any { it.table == "nambers_logs" &&
+                it.fields.toMap()["search_field"] == "777100003" })
+            assertTrue(searchRecords.any { it.table == "search_logs" &&
+                it.fields.toMap()["search_field"] == "777100005" })
+
+            val caller = engine.lookupForCaller("777100001", respectExceptions = false)
+            assertTrue(caller.namesByFrequency.any { it.rawName == "Alice" })
+            assertTrue(caller.externalRelationshipDetails.any {
+                it.contains("rowdata.phone_accounts") && it.contains("777100006 accounts payload")
+            })
+            assertTrue(caller.externalRelationshipDetails.any {
+                it.contains("contacts_nambers.phones") && it.contains("777100001")
+            })
+        } finally {
+            room.close()
+            sourceFile.delete()
+        }
+    }
 
     @Test
     fun legacyMappingFallsBackToOriginalPhoneColumnWithoutJsonEscaping() = runBlocking {
