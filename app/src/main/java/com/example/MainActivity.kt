@@ -7,6 +7,7 @@ import androidx.core.graphics.drawable.toDrawable
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -111,6 +112,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.caller.CallCapabilitiesHelper
+import com.example.caller.CallerOverlayManager
 import com.example.ui.components.PhoneDetailsBottomSheet
 import com.example.ui.components.InstallationAccessScreen
 import com.example.ui.components.SessionLoginScreen
@@ -153,10 +155,13 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.hazeEffect
 
 class MainActivity : ComponentActivity() {
+    private var externalRecordLaunchTarget by mutableStateOf<com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val initialLookupPhone = intent?.getStringExtra("lookup_phone")
+        externalRecordLaunchTarget = readExternalRecordTarget(intent)
         val daleelApplication = application as DaleelApplication
         daleelApplication.startDatabaseStartupCheck()
         setContent {
@@ -167,9 +172,34 @@ class MainActivity : ComponentActivity() {
                     message = startupState.errorMessage.orEmpty(),
                     onRetry = { daleelApplication.retryDatabaseStartup() }
                 )
-                else -> DaleelRootApp(initialLookupPhone = initialLookupPhone)
+                else -> DaleelRootApp(
+                    initialLookupPhone = initialLookupPhone,
+                    initialExternalRecordTarget = externalRecordLaunchTarget,
+                    onExternalRecordTargetConsumed = { externalRecordLaunchTarget = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        externalRecordLaunchTarget = readExternalRecordTarget(intent)
+    }
+
+    private fun readExternalRecordTarget(
+        intent: Intent?
+    ): com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget? {
+        val sourceId = intent?.getLongExtra(CallerOverlayManager.EXTRA_EXTERNAL_SOURCE_ID, -1L) ?: -1L
+        val table = intent?.getStringExtra(CallerOverlayManager.EXTRA_EXTERNAL_TABLE)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val rowId = intent.getLongExtra(CallerOverlayManager.EXTRA_EXTERNAL_ROW_ID, -1L)
+        if (sourceId <= 0L || rowId < 0L) return null
+        return com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget(
+            sourceId = sourceId,
+            table = table,
+            rowId = rowId
+        )
     }
 }
 
@@ -251,6 +281,8 @@ private data class PendingPinAction(
 @Composable
 fun DaleelRootApp(
     initialLookupPhone: String? = null,
+    initialExternalRecordTarget: com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget? = null,
+    onExternalRecordTargetConsumed: () -> Unit = {},
     mainVm: DaleelViewModel = viewModel(),
     importVm: ImportViewModel = viewModel(),
     backupVm: BackupViewModel = viewModel(),
@@ -389,6 +421,15 @@ fun DaleelRootApp(
             navController.navigate(route) {
                 launchSingleTop = true
             }
+        }
+
+        LaunchedEffect(initialExternalRecordTarget) {
+            val target = initialExternalRecordTarget ?: return@LaunchedEffect
+            pendingExternalExplorerTarget = target
+            navController.navigate(AppRoute.ExternalDbExplorer) {
+                launchSingleTop = true
+            }
+            onExternalRecordTargetConsumed()
         }
 
         fun handleUnifiedBack() {

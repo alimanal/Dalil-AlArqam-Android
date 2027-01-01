@@ -6,6 +6,7 @@ import com.example.domain.importer.ExternalSqliteExplorerRepository
 import com.example.data.db.dao.ExceptionDao
 import com.example.data.db.dao.InternalDirectoryDao
 import com.example.data.db.model.CallerLookupResult
+import com.example.data.db.model.CallerExternalRecordTarget
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
 import com.example.data.db.model.InternalDirectorySearchHit
@@ -572,7 +573,15 @@ class SearchEngine(
             namesByFrequency = names,
             totalMatchingEntries = totalEntries,
             simLabel = simLabel,
-            externalRelationshipDetails = comprehensiveDetails
+            externalRelationshipDetails = comprehensiveDetails,
+            externalRecordTargets = comprehensiveMatches.map { match ->
+                CallerExternalRecordTarget(
+                    sourceId = match.sourceId,
+                    sourceName = match.sourceName,
+                    table = match.indexed.details.record.table,
+                    rowId = match.indexed.details.record.rowId
+                )
+            }.distinctBy { "${it.sourceId}|${it.table}|${it.rowId}" }
         )
     }
 

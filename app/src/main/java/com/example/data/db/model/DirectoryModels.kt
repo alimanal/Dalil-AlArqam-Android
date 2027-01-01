@@ -102,6 +102,13 @@ data class DatabaseStats(
     val externalSqliteStatisticsUnavailableCount: Int = 0
 )
 
+data class CallerExternalRecordTarget(
+    val sourceId: Long,
+    val sourceName: String,
+    val table: String,
+    val rowId: Long
+)
+
 data class CallerLookupResult(
     val queriedRawNumber: String,
     val normalizedNumber: String,
@@ -110,5 +117,6 @@ data class CallerLookupResult(
     val namesByFrequency: List<NameFrequency>,
     val totalMatchingEntries: Int,
     val simLabel: String? = null,
-    val externalRelationshipDetails: List<String> = emptyList()
+    val externalRelationshipDetails: List<String> = emptyList(),
+    val externalRecordTargets: List<CallerExternalRecordTarget> = emptyList()
 )

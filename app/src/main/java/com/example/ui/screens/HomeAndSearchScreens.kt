@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.BottomSheetDefaults
@@ -116,6 +117,7 @@ import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenLineType
 import com.example.domain.normalization.YemenOperator
 import com.example.domain.search.ExternalPhoneSearchResult
+import com.example.domain.search.ExternalRelationalSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.SearchResultItem
@@ -888,6 +890,7 @@ fun SearchScreen(
     var selectedCarrierFilter by rememberSaveable { mutableStateOf(initialCarrierFilter) }
     LaunchedEffect(initialCarrierFilter) { selectedCarrierFilter = initialCarrierFilter }
     var quickActionTarget by remember { mutableStateOf<SearchQuickAction?>(null) }
+    var selectedExternalDetails by remember { mutableStateOf<ExternalRelationalSearchResult?>(null) }
     val context = LocalContext.current
     val detectedNetwork = remember(query) {
         if (PhoneNormalizer.looksLikePhoneQuery(query)) {
@@ -1204,17 +1207,19 @@ fun SearchScreen(
                             span = { _, _ -> GridItemSpan(maxLineSpan) }
                         ) { index, match ->
                             Card(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().testTag(
+                                    "search_relational_result_card_${match.sourceId}_${match.details.record.table}_${match.details.record.rowId}"
+                                ),
                                 shape = DaleelShapes.large,
                                 border = daleelCardBorder(),
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f)
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                                 ),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                             ) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1226,7 +1231,7 @@ fun SearchScreen(
                                             color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Bold
                                         )
-                                        Spacer(Modifier.width(8.dp))
+                                        Spacer(Modifier.width(DaleelSpacing.xs))
                                         Text(
                                             match.details.record.table,
                                             style = MaterialTheme.typography.titleMedium,
@@ -1235,51 +1240,47 @@ fun SearchScreen(
                                         )
                                         DaleelBadge(text = "SQLite", variant = DaleelBadgeVariant.Neutral)
                                     }
-                                    Text(
-                                        "المصدر: ${match.sourceName} • ${match.hit.column}: ${match.hit.value.orEmpty()}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        DaleelBadge(text = "المصدر الخارجي", variant = DaleelBadgeVariant.Success)
+                                        Text(
+                                            match.sourceName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    ExternalRelationalFieldRow(
+                                        column = match.hit.column,
+                                        value = match.hit.value,
+                                        testTag = "search_external_hit_value"
                                     )
-                                    match.details.record.fields.forEach { (column, value) ->
-                                        Text(
-                                            "$column: ${value ?: "—"}",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-                                    match.details.related.forEach { section ->
-                                        Text(
-                                            section.title,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        section.records.forEach { record ->
-                                            Text(
-                                                "${record.table} • ROWID ${record.rowId}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold
+                                    val allRecords = listOf(match.details.record) + match.details.related.flatMap { it.records }
+                                    val priorityFields = allRecords.flatMap { it.fields }
+                                        .filter { (column, value) ->
+                                            value?.isNotBlank() == true && column.lowercase() in setOf(
+                                                "activation_state", "activation_address", "card_number", "card_type",
+                                                "source", "phone_accounts", "imei_number", "imsi_number"
                                             )
-                                            record.fields.forEach { (column, value) ->
-                                                Text(
-                                                    "$column: ${value ?: "—"}",
-                                                    style = MaterialTheme.typography.bodySmall
-                                                )
-                                            }
                                         }
+                                        .distinctBy { it.first.lowercase() to it.second }
+                                        .take(5)
+                                    val previewFields = priorityFields.ifEmpty {
+                                        match.details.record.fields.filter { !it.second.isNullOrBlank() }.take(3)
                                     }
-                                    Button(
-                                        onClick = {
-                                            onOpenExternalRecord(
-                                                match.sourceId,
-                                                match.details.record.table,
-                                                match.details.record.rowId
-                                            )
-                                        },
+                                    previewFields.forEach { (column, value) ->
+                                        ExternalRelationalFieldRow(column, value)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { selectedExternalDetails = match },
                                         modifier = Modifier.fillMaxWidth().testTag(
-                                            "search_open_external_record_${match.sourceId}_${match.details.record.table}_${match.details.record.rowId}"
+                                            "search_external_details_${match.sourceId}_${match.details.record.table}_${match.details.record.rowId}"
                                         )
                                     ) {
-                                        Text("فتح السجل بكامل روابطه")
+                                        Text("عرض التفاصيل")
                                     }
                                 }
                             }
@@ -1290,7 +1291,14 @@ fun SearchScreen(
                         val resultStartNumber = nextResultNumber
                         nextResultNumber += filteredInternalResults.size
                         itemsIndexed(filteredInternalResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, hit ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            Row(Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(DaleelCorners.lg))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
+                                    RoundedCornerShape(DaleelCorners.lg)
+                                )
+                                .padding(DaleelSpacing.sm), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -1328,7 +1336,14 @@ fun SearchScreen(
                         nextResultNumber += filteredExternalNameResults.size
                         itemsIndexed(filteredExternalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            Row(Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(DaleelCorners.lg))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
+                                    RoundedCornerShape(DaleelCorners.lg)
+                                )
+                                .padding(DaleelSpacing.sm), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -1362,7 +1377,14 @@ fun SearchScreen(
                         nextResultNumber += filteredExternalPhoneResults.size
                         itemsIndexed(filteredExternalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            Row(Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(DaleelCorners.lg))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
+                                    RoundedCornerShape(DaleelCorners.lg)
+                                )
+                                .padding(DaleelSpacing.sm), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -1470,6 +1492,16 @@ fun SearchScreen(
         gridState = resultGridState,
         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp)
     )
+        selectedExternalDetails?.let { match ->
+            ExternalRelationalDetailsDialog(
+                match = match,
+                onDismiss = { selectedExternalDetails = null },
+                onOpenRecord = {
+                    selectedExternalDetails = null
+                    onOpenExternalRecord(match.sourceId, match.details.record.table, match.details.record.rowId)
+                }
+            )
+        }
     }
 
     quickActionTarget?.let { action ->
@@ -1560,6 +1592,144 @@ fun SearchScreen(
                     Text("عرض كافة الأسماء المرتبطة")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExternalRelationalDetailsDialog(
+    match: ExternalRelationalSearchResult,
+    onDismiss: () -> Unit,
+    onOpenRecord: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                Text("تفاصيل السجل المرتبط", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "${match.sourceName} • ${match.details.record.table} • ROWID ${match.details.record.rowId}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("search_external_details_dialog"),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+            ) {
+                ExternalRelationalRecordSection(
+                    "السجل المطابق • ${match.details.record.table}",
+                    match.details.record.fields
+                )
+                match.details.related.forEach { section ->
+                    Text(
+                        section.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    section.records.forEach { record ->
+                        ExternalRelationalRecordSection(
+                            "${record.table} • ROWID ${record.rowId}",
+                            record.fields
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenRecord,
+                modifier = Modifier.testTag(
+                    "search_open_external_record_${match.sourceId}_${match.details.record.table}_${match.details.record.rowId}"
+                )
+            ) { Text("فتح في المستعرض") }
+        },
+        dismissButton = { OutlinedButton(onClick = onDismiss) { Text("إغلاق") } },
+        containerColor = MaterialTheme.colorScheme.surface
+    )
+}
+
+@Composable
+private fun ExternalRelationalRecordSection(
+    title: String,
+    fields: List<Pair<String, String?>>
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DaleelShapes.medium,
+        border = daleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            fields.forEach { (column, value) -> ExternalRelationalFieldRow(column, value) }
+        }
+    }
+}
+
+@Composable
+private fun ExternalRelationalFieldRow(
+    column: String,
+    value: String?,
+    testTag: String? = null
+) {
+    val key = column.substringAfterLast('.').lowercase()
+    val variant = when (key) {
+        "activation_state", "activation_address" -> DaleelBadgeVariant.Info
+        "card_number", "card_type" -> DaleelBadgeVariant.Warning
+        "source" -> DaleelBadgeVariant.Success
+        else -> DaleelBadgeVariant.Neutral
+    }
+    val label = when (key) {
+        "activation_state" -> "المحافظة"
+        "activation_address" -> "مكان التفعيل"
+        "card_number" -> "رقم البطاقة"
+        "card_type" -> "نوع البطاقة"
+        "source" -> "اسم المصدر"
+        "phone_accounts" -> "الحسابات المرتبطة"
+        "phone_more_data_row" -> "بيانات إضافية"
+        "phone_serial" -> "الرقم التسلسلي"
+        "imsi_number", "imsi" -> "IMSI"
+        "imei_number", "sim_imei" -> "IMEI"
+        "sim_numbers", "sim" -> "رقم الشريحة"
+        "phones", "number" -> "الرقم"
+        "names", "name" -> "الاسم"
+        "created_at" -> "تاريخ الإضافة"
+        "activation_date" -> "تاريخ التفعيل"
+        "date" -> "التاريخ"
+        "note" -> "الملاحظة"
+        "search_field" -> "حقل البحث"
+        else -> column
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag(testTag ?: "search_external_field_${key}"),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
+        shape = RoundedCornerShape(DaleelCorners.md),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = DaleelSpacing.sm, vertical = DaleelSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+        ) {
+            DaleelBadge(text = label, variant = variant)
+            Text(
+                value?.takeIf { it.isNotBlank() } ?: "—",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
