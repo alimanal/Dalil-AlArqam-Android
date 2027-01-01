@@ -524,15 +524,12 @@ class SearchEngine(
         }
         val comprehensiveDetails = comprehensiveMatches.flatMap { match ->
             (listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records })
-                .flatMap { record ->
-                    buildList {
-                        add("${match.sourceName} • ${record.table} • ROWID ${record.rowId}")
-                        record.fields.forEach { (column, value) ->
-                            value?.takeIf { it.isNotBlank() }?.let {
-                                add("${record.table}.$column: $it")
-                            }
-                        }
+                .map { record ->
+                    val fields = record.fields.mapNotNull { (column, value) ->
+                        value?.takeIf { it.isNotBlank() }?.let { "${record.table}.$column: $it" }
                     }
+                    (listOf("${match.sourceName} • ${record.table} • ROWID ${record.rowId}") + fields)
+                        .joinToString(" • ")
                 }
         }.distinct().take(240)
 
