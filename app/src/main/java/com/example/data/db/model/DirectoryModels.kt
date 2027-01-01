@@ -109,5 +109,6 @@ data class CallerLookupResult(
     val primaryName: String?,
     val namesByFrequency: List<NameFrequency>,
     val totalMatchingEntries: Int,
-    val simLabel: String? = null
+    val simLabel: String? = null,
+    val externalRelationshipDetails: List<String> = emptyList()
 )
