@@ -152,7 +152,7 @@ class ExternalSqliteExplorerSqlCipherTests {
                     it.parentTable == "sources" && it.parentColumn == "source_code"
             })
 
-            fun search(mode: ExternalSqliteExplorerRepository.SearchMode, term: String) =
+            suspend fun search(mode: ExternalSqliteExplorerRepository.SearchMode, term: String) =
                 ExternalSqliteExplorerRepository.searchIndexed(source, schema, term, passphrase, mode = mode)
 
             assertTrue(search(ExternalSqliteExplorerRepository.SearchMode.PHONE, "777100001")
