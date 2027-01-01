@@ -929,7 +929,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithText("عرض التفاصيل").performScrollTo().performClick()
         composeRule.onNodeWithTag("search_external_details_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("Alice").assertExists()
-        composeRule.onNodeWithText("777100006 accounts payload").assertExists()
+        composeRule.onAllNodesWithText("777100006 accounts payload").assertCountEquals(2)
         composeRule.onNodeWithText("extra device data").assertExists()
         composeRule.onNodeWithTag("search_open_external_record_77_contacts_nambers_201")
             .assertIsDisplayed()
