@@ -651,7 +651,13 @@ class SqliteSourceFileStore(
             )
         } finally {
             if (archive != 0L) {
-                if (opened) runCatching { Archive.readClose(archive) }
+                if (opened) {
+                    try {
+                        Archive.readClose(archive)
+                    } catch (_: Exception) {
+                        // Preserve the primary extraction result; freeing the archive follows.
+                    }
+                }
                 runCatching { Archive.readFree(archive) }
             }
         }

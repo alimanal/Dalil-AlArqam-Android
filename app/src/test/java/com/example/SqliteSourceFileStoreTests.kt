@@ -96,11 +96,12 @@ class SqliteSourceFileStoreTests {
             val store = SqliteSourceFileStore(
                 app.contentResolver,
                 root,
-                app
-            ) { _, _ ->
-                allocatableSpaceChecks.incrementAndGet()
-                Long.MAX_VALUE
-            }
+                app,
+                availableBytes = { _, _ ->
+                    allocatableSpaceChecks.incrementAndGet()
+                    Long.MAX_VALUE
+                }
+            )
 
             val staged = store.stage(uri, expectedSizeBytes = sourceBytes.size.toLong())
 
