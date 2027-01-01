@@ -1249,12 +1249,21 @@ private fun SqliteComprehensiveReadOnlyLinkCard(
             )
             Text("ملخص الجداول والأعمدة", fontWeight = FontWeight.Bold)
             if (logsDb) {
-                logTableSummary.forEach { line ->
-                    Text(line, style = MaterialTheme.typography.bodySmall)
+                logTableSummary.forEachIndexed { index, line ->
+                    Text(
+                        line,
+                        modifier = Modifier.testTag("sqlite_comprehensive_table_summary_$index"),
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 Text("العلاقات التي ستُكتشف تلقائياً", fontWeight = FontWeight.Bold)
-                knownRelations.forEach { relation ->
-                    Text("• $relation", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                knownRelations.forEachIndexed { index, relation ->
+                    Text(
+                        "• $relation",
+                        modifier = Modifier.testTag("sqlite_comprehensive_relation_$index"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             } else {
                 tables.forEach { table ->
