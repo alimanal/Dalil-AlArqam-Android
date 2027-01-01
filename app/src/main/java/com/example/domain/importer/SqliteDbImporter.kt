@@ -1228,6 +1228,7 @@ object SqliteDbImporter {
         var bestNameScore = -1.0
 
         cols.forEachIndexed { idx, col ->
+            val lowerCol = col.name.lowercase()
             val isJoinIdCol = col.name in fkColumns ||
                 isForbiddenPhoneColumnName(col.name)
             if (isJoinIdCol) return@forEachIndexed

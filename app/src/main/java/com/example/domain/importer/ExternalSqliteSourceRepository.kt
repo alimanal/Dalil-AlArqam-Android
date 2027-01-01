@@ -100,7 +100,7 @@ class ExternalSqliteSourceRepository(
         persistLegacySingleTableMapping: Boolean = true
     ): Registration {
         val selectedPhoneColumns = phoneColumns.filter { it.isNotBlank() }.distinct()
-        require(selectedPhoneColumns.none(::SqliteDbImporter.isForbiddenPhoneColumnName)) {
+        require(selectedPhoneColumns.none(SqliteDbImporter::isForbiddenPhoneColumnName)) {
             "لا يجوز استخدام id أو أي عمود ينتهي بـ _id كرقم هاتف."
         }
         require(tableName.isNotBlank() && nameColumn.isNotBlank() && selectedPhoneColumns.isNotEmpty()) {
@@ -268,7 +268,7 @@ class ExternalSqliteSourceRepository(
         require(config.nameColumn.isNotBlank() && config.namesTable.isNotBlank()) {
             "حدد جدول الأسماء وعمود الاسم."
         }
-        require(config.phoneColumns.none(::SqliteDbImporter.isForbiddenPhoneColumnName)) {
+        require(config.phoneColumns.none(SqliteDbImporter::isForbiddenPhoneColumnName)) {
             "لا يجوز استخدام id أو أي عمود ينتهي بـ _id كرقم هاتف."
         }
         val namesColumns = SqliteSourceSearchEngine.inspectTableColumns(file, config.namesTable, passphrase)
