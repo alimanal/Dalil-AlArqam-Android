@@ -780,8 +780,7 @@ object ExternalSqliteExplorerRepository {
                 records = records.distinctBy { it.table to it.rowId }
             )
         }
-        RecordDetails(row, relatedSections)
-
+        return RecordDetails(row, relatedSections)
     }
 
     private fun queryRecords(
