@@ -51,7 +51,7 @@ import com.example.ui.theme.DaleelV2TextSecondaryDark
 import com.example.ui.theme.DaleelV2TextSecondaryLight
 import java.lang.ref.WeakReference
 
-private class AccessibleDragHandleLayout(context: Context) : LinearLayout(context) {
+internal class AccessibleDragHandleLayout(context: Context) : LinearLayout(context) {
     override fun performClick(): Boolean {
         super.performClick()
         return true
@@ -93,7 +93,7 @@ object CallerOverlayManager {
         result: CallerLookupResult,
         isOutgoing: Boolean,
         isDarkTheme: Boolean
-    ): LinearLayout {
+    ): AccessibleDragHandleLayout {
         val appCtx = context.applicationContext
         val density = appCtx.resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
@@ -157,7 +157,7 @@ object CallerOverlayManager {
                 }
             } else {
                 TextView(appCtx).apply {
-                    text = "4G"
+                    text = appCtx.getString(R.string.caller_overlay_4g_badge)
                     setTextColor(primary.toArgb())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(null, Typeface.BOLD)
@@ -494,7 +494,7 @@ object CallerOverlayManager {
                         else -> backgroundColor
                     }
                     val chip = TextView(appCtx).apply {
-                        text = "$label · $value"
+                        text = appCtx.getString(R.string.caller_overlay_field_badge, label, value)
                         setTextColor(textPrimaryColor)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                         setPadding(dp(9), dp(6), dp(9), dp(6))
