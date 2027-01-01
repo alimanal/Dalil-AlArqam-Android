@@ -186,7 +186,7 @@ class SqliteSourceFileStore(
                     }
                     // Pipe-backed SAF descriptors cannot be inspected with pread/lseek.
                     // Select the sequential libarchive reader before calling any native ZIP probe.
-                    val seekableSource = isSeekableDescriptor(source.fd)
+                    val seekableSource = isSeekableDescriptor(source)
                     val detectedCompressionMethod =
                         if (seekableSource) {
                             NativeZipExtractor.databaseCompressionMethodFromCentralDirectory(source.fd)
@@ -263,7 +263,7 @@ class SqliteSourceFileStore(
                                     // A seekable libarchive open may reject an otherwise
                                     // forward-readable ZIP (for example, one with a trailing stub).
                                     resetPartialOutput()
-                                    rewindDescriptor(source.fd)
+                                    rewindDescriptor(source)
                                     try {
                                         extractZipWithLibarchive(
                                             source.fd, output, progress, streamable = true
@@ -374,7 +374,7 @@ class SqliteSourceFileStore(
                         ?: throw IllegalStateException("تعذر فتح أرشيف ZIP لمعاينة المخطط.")
                     input.use { source ->
                         FileOutputStream(partial).use { output ->
-                            val seekableSource = isSeekableDescriptor(source.fd)
+                            val seekableSource = isSeekableDescriptor(source)
                             var usedNativeFallback = false
                             val libarchiveResult = try {
                                 extractZipPrefixWithLibarchive(
@@ -405,7 +405,7 @@ class SqliteSourceFileStore(
                                 } else if (seekableSource && error is ArchiveException) {
                                     output.channel.truncate(0L)
                                     output.channel.position(0L)
-                                    rewindDescriptor(source.fd)
+                                    rewindDescriptor(source)
                                     try {
                                         extractZipPrefixWithLibarchive(
                                             source.fd, output, maxPrefixBytes, streamable = true
@@ -555,16 +555,16 @@ class SqliteSourceFileStore(
         return pageCount * pageSize
     }
 
-    private fun isSeekableDescriptor(fd: Int): Boolean = try {
-        Os.lseek(fd, 0L, OsConstants.SEEK_CUR)
+    private fun isSeekableDescriptor(descriptor: ParcelFileDescriptor): Boolean = try {
+        Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_CUR)
         true
     } catch (_: ErrnoException) {
         false
     }
 
-    private fun rewindDescriptor(fd: Int) {
+    private fun rewindDescriptor(descriptor: ParcelFileDescriptor) {
         try {
-            Os.lseek(fd, 0L, OsConstants.SEEK_SET)
+            Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
         } catch (error: ErrnoException) {
             throw IllegalStateException("تعذر إعادة موضع ملف ZIP قبل إعادة المحاولة.", error)
         }
