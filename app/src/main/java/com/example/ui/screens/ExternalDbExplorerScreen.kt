@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -40,7 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.domain.importer.ExternalSqliteExplorerRepository
-import com.example.ui.theme.DaleelCorners
 import com.example.ui.theme.DaleelElevation
 import com.example.ui.theme.DaleelSpacing
 import kotlinx.coroutines.CancellationException
@@ -344,7 +342,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                     containerColor = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.primary
                 ) {
-                    ExternalExplorerTab.values().forEachIndexed { index, tab ->
+                    ExternalExplorerTab.values().forEach { tab ->
                         Tab(
                             selected = selectedTab == tab,
                             onClick = { selectedTab = tab },
@@ -357,11 +355,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                                     }
                                 )
                             },
-                            modifier = Modifier
-                                .padding(horizontal = DaleelSpacing.xxs)
-                                .then(
-                                    if (index == selectedTab.ordinal) Modifier else Modifier
-                                )
+                            modifier = Modifier.padding(horizontal = DaleelSpacing.xxs)
                         )
                     }
                 }
@@ -523,7 +517,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                                                 runTask {
                                                     val next = ExternalSqliteExplorerRepository.nextPage(
                                                         source,
-                                                        selectedTable,
+                                                        selectedTable!!,
                                                         currentPage.nextRowId,
                                                         passphrase.takeIf { source.encrypted }
                                                     )
