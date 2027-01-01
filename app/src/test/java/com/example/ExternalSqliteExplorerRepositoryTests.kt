@@ -266,6 +266,90 @@ class ExternalSqliteExplorerRepositoryTests {
         assertEquals("Source-linked note", sourceDetails.record.fields.toMap()["note"])
         assertEquals("2026-01-07", sourceDetails.record.fields.toMap()["date"])
 
+        val nativePlans = listOf(
+            Triple("companys_numbers", "number", true),
+            Triple("contacts_nambers", "phones", false),
+            Triple("contacts_nambers", "name", false),
+            Triple("contacts_nambers", "phone_serial", false),
+            Triple("sources", "source_code", true)
+        )
+        nativePlans.forEach { (table, column, exact) ->
+            val plan = ExternalSqliteExplorerRepository.explainIndexedLookup(
+                source, schema, table, column, "777100001", exactOnly = exact
+            )
+            assertTrue("$table.$column must use an original index: $plan",
+                plan.any { it.contains("SEARCH", true) && it.contains("INDEX", true) })
+            assertTrue("$table.$column must not scan its table: $plan",
+                plan.none { it.contains("SCAN", true) })
+        }
+        val rowDataPrimaryKeyPlan = ExternalSqliteExplorerRepository.explainIndexedLookup(
+            source, schema, "rowdata", "id", "101", exactOnly = true
+        )
+        assertTrue("rowdata.id must use the native INTEGER PRIMARY KEY: $rowDataPrimaryKeyPlan",
+            rowDataPrimaryKeyPlan.any { it.contains("SEARCH", true) })
+        assertTrue(rowDataPrimaryKeyPlan.none { it.contains("SCAN", true) })
+
+        val contactResult = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+            source = source,
+            schema = schema,
+            queries = listOf("777100001"),
+            limit = 12,
+            detailLimit = 4,
+            maxRelatedRecords = 120,
+            mode = ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_PHONE,
+            exactOnly = true
+        ).first { it.hit.table == "contacts_nambers" }
+        val contactRecords = listOf(contactResult.details.record) +
+            contactResult.details.related.flatMap { it.records }
+        val contactFields = contactResult.details.record.fields.toMap()
+        assertEquals("Alice", contactFields["name"])
+        assertEquals("IMEI-001", contactFields["sim_imei"])
+        assertEquals("SERIAL-001", contactFields["phone_serial"])
+        assertEquals("2026-01-03", contactFields["created_at"])
+        assertTrue(contactRecords.any { it.table == "rowdata" &&
+            it.fields.toMap()["phone_accounts"] == "777100006 accounts payload" })
+        assertTrue(contactRecords.any { it.table == "rowdata" &&
+            it.fields.toMap()["phone_more_data_row"] == "777100007 more row data" })
+        assertTrue(contactRecords.any { it.table == "contacts_nambers2" &&
+            it.fields.toMap()["name"] == "Bob" })
+        assertTrue(contactRecords.any { it.table == "nambers_logs" &&
+            it.fields.toMap()["search_field"] == "777100003" })
+        assertTrue(contactRecords.any { it.table == "search_logs" &&
+            it.fields.toMap()["search_field"] == "777100005" })
+
+        val companyResult = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+            source, schema, listOf("777900001"), limit = 8, detailLimit = 3,
+            maxRelatedRecords = 40,
+            mode = ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_PHONE,
+            exactOnly = true
+        ).first { it.hit.table == "companys_numbers" }
+        val companyFields = companyResult.details.record.fields.toMap()
+        assertEquals("777900002", companyFields["sim_numbers"])
+        assertEquals("IMSI-001", companyFields["imsi_number"])
+        assertEquals("IMEI-001", companyFields["imei_number"])
+        assertEquals("CARD-001", companyFields["card_number"])
+        assertEquals("NATIONAL", companyFields["card_type"])
+        assertEquals("صنعاء", companyFields["activation_address"])
+
+        val sourceResult = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+            source, schema, listOf("777100004"), limit = 8, detailLimit = 3,
+            maxRelatedRecords = 40,
+            mode = ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_PHONE,
+            exactOnly = true
+        ).first { it.hit.table == "sources_data" }
+        val sourceRecords = listOf(sourceResult.details.record) + sourceResult.details.related.flatMap { it.records }
+        assertEquals("Carol", sourceResult.details.record.fields.toMap()["name"])
+        assertEquals("Source-linked note", sourceResult.details.record.fields.toMap()["note"])
+        assertTrue(sourceRecords.any { it.table == "sources" &&
+            it.fields.toMap()["source"] == "Imported operator database" })
+
+        val nameResult = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+            source, schema, listOf("Alice"), limit = 8, detailLimit = 3,
+            maxRelatedRecords = 40,
+            mode = ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_NAME
+        ).first { it.hit.table == "contacts_nambers" }
+        assertEquals("Alice", nameResult.details.record.fields.toMap()["name"])
+
         assertEquals(before, sha256(sourceFile))
     }
 

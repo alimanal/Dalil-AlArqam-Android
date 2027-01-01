@@ -444,14 +444,14 @@ class SearchEngine(
         defaultRegion: String = "YE",
         simLabel: String? = null,
         respectExceptions: Boolean = true
-    ): CallerLookupResult {
+    ): CallerLookupResult = coroutineScope {
         val norm = PhoneNormalizer.normalize(rawNumber, defaultRegion)
         val normPhone = norm.normalizedPhone
         val natDigits = norm.nationalDigits
 
         val isExempted = respectExceptions && exceptionDao.isSuppressedNumber(normPhone, rawNumber)
         if (isExempted) {
-            return CallerLookupResult(
+            return@coroutineScope CallerLookupResult(
                 queriedRawNumber = rawNumber,
                 normalizedNumber = normPhone.ifBlank { rawNumber },
                 isExempted = true,
@@ -462,31 +462,29 @@ class SearchEngine(
             )
         }
 
-        val localNames = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
-            directoryDao.lookupCallerNamesByPhone(normPhone, natDigits)
+        val hasLookupKey = normPhone.isNotEmpty() || natDigits.isNotEmpty()
+        val externalKeys = if (hasLookupKey) {
+            PhoneNormalizer.externalLookupKeys(rawNumber, norm)
         } else {
             emptyList()
         }
 
-        // External SQLite records are aggregated inside their own indexed source files.
-        // Only exact matches are queried; no source-wide scan or row materialization occurs.
-        val externalMatches = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
-            try {
-                externalSqliteSources?.lookupEnabledExactPhone(
-                    PhoneNormalizer.externalLookupKeys(rawNumber, norm)
-                ).orEmpty()
+        val localNamesDeferred = async(Dispatchers.IO) {
+            if (hasLookupKey) directoryDao.lookupCallerNamesByPhone(normPhone, natDigits) else emptyList()
+        }
+        val legacyExternalDeferred = async(Dispatchers.IO) {
+            if (!hasLookupKey) emptyList() else try {
+                externalSqliteSources?.lookupEnabledExactPhone(externalKeys).orEmpty()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 emptyList()
             }
-        } else {
-            emptyList()
         }
-        val comprehensiveMatches = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
-            try {
+        val comprehensiveDeferred = async(Dispatchers.IO) {
+            if (!hasLookupKey) emptyList() else try {
                 externalSqliteSources?.searchEnabledRelationalRecords(
-                    queries = PhoneNormalizer.externalLookupKeys(rawNumber, norm),
+                    queries = externalKeys,
                     isPhoneQuery = true,
                     exactOnly = true,
                     limit = 8
@@ -496,8 +494,19 @@ class SearchEngine(
             } catch (_: Exception) {
                 emptyList()
             }
-        } else {
-            emptyList()
+        }
+        val compactNamesDeferred = async(Dispatchers.IO) {
+            if (hasLookupKey) internalDirectoryDao?.lookupCallerNames(normPhone, natDigits).orEmpty()
+            else emptyList()
+        }
+
+        val localNames = localNamesDeferred.await()
+        val externalMatches = legacyExternalDeferred.await()
+        val comprehensiveMatches = comprehensiveDeferred.await()
+        val compactNames = compactNamesDeferred.await()
+
+        val comprehensiveRecords = comprehensiveMatches.flatMap { match ->
+            listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records }
         }
         val comprehensiveNames = comprehensiveMatches.flatMap { match ->
             (listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records })
@@ -520,7 +529,7 @@ class SearchEngine(
             (listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records })
                 .flatMap { record ->
                     buildList {
-                        add("${record.table} • ROWID ${record.rowId}")
+                        add("${match.sourceName} • ${record.table} • ROWID ${record.rowId}")
                         record.fields.forEach { (column, value) ->
                             value?.takeIf { it.isNotBlank() }?.let {
                                 add("${record.table}.$column: $it")
@@ -542,10 +551,6 @@ class SearchEngine(
             )
         } + comprehensiveNames
 
-        val compactNames = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
-            internalDirectoryDao?.lookupCallerNames(normPhone, natDigits).orEmpty()
-        } else emptyList()
-
         val names = (localNames + compactNames + externalNames)
             .groupBy { it.normalizedName to it.rawName.trim() }
             .map { (_, group) ->
@@ -565,7 +570,7 @@ class SearchEngine(
         val totalEntries = names.sumOf { it.occurrenceCount.toLong() }
             .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
-        return CallerLookupResult(
+        CallerLookupResult(
             queriedRawNumber = rawNumber,
             normalizedNumber = normPhone.ifBlank { rawNumber },
             isExempted = false,

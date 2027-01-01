@@ -237,6 +237,40 @@ class ExternalSqliteExplorerSqlCipherTests {
             assertEquals("Imported source name", linkedSource.fields.toMap()["source"])
             assertEquals("linked note", sourceDetails.record.fields.toMap()["note"])
             assertEquals("2026-01-07", sourceDetails.record.fields.toMap()["date"])
+
+            val indexedPlan = ExternalSqliteExplorerRepository.explainIndexedLookup(
+                source, schema, "contacts_nambers", "phones", "777100001",
+                passphrase = passphrase, exactOnly = true
+            )
+            assertTrue("SQLCipher lookup must use the native phone index: $indexedPlan",
+                indexedPlan.any { it.contains("SEARCH", true) && it.contains("INDEX", true) })
+            assertTrue(indexedPlan.none { it.contains("SCAN", true) })
+            val primaryKeyPlan = ExternalSqliteExplorerRepository.explainIndexedLookup(
+                source, schema, "rowdata", "id", "101",
+                passphrase = passphrase, exactOnly = true
+            )
+            assertTrue(primaryKeyPlan.any { it.contains("SEARCH", true) })
+            assertTrue(primaryKeyPlan.none { it.contains("SCAN", true) })
+
+            val linked = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+                source = source,
+                schema = schema,
+                queries = listOf("777100001"),
+                passphrase = passphrase,
+                limit = 12,
+                detailLimit = 4,
+                maxRelatedRecords = 120,
+                mode = ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_PHONE,
+                exactOnly = true
+            ).first { it.hit.table == "contacts_nambers" }
+            assertEquals("Alice", linked.details.record.fields.toMap()["name"])
+            val linkedRows = linked.details.related.flatMap { it.records }
+            assertTrue(linkedRows.any { it.table == "rowdata" &&
+                it.fields.toMap()["phone_accounts"] == "777100006 accounts payload" })
+            assertTrue(linkedRows.any { it.table == "nambers_logs" &&
+                it.fields.toMap()["search_field"] == "777100003" })
+            assertTrue(linkedRows.any { it.table == "search_logs" &&
+                it.fields.toMap()["search_field"] == "777100005" })
             assertEquals(before, sha256(file))
         } finally {
             file.delete()

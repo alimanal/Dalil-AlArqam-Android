@@ -905,7 +905,7 @@ fun SearchScreen(
                 val records = listOf(match.details.record) + match.details.related.flatMap { it.records }
                 records.any { record ->
                     record.fields.any { (column, value) ->
-                        column in setOf("number", "phones", "sim_numbers") &&
+                        column in setOf("number", "phones", "sim_numbers", "search_field") &&
                             !value.isNullOrBlank() &&
                             matchesCarrierFilter(value, selectedCarrierFilter)
                     }
