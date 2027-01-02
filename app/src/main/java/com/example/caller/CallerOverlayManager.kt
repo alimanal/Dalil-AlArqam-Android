@@ -30,6 +30,7 @@ import android.widget.TextView
 import com.example.R
 import com.example.MainActivity
 import com.example.data.db.model.CallerLookupResult
+import com.example.domain.importer.ExternalSqliteStructuredFieldParser
 import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenOperator
 import com.example.domain.normalization.YemenLineType
@@ -210,23 +211,49 @@ object CallerOverlayManager {
     internal fun importantOverlayFields(details: List<String>): List<Pair<String, String>> {
         val supported = setOf(
             "activation_state", "activation_address", "card_number", "card_type",
-            "source", "phone_accounts", "imei_number", "imsi_number",
+            "source", "phone_accounts", "phone_more_data_row", "imei_number", "imsi_number",
             "phone_serial", "sim_imei", "sim_numbers", "sim"
         )
-        return details.asSequence()
+        val collected = mutableListOf<Pair<String, String>>()
+        details.asSequence()
             .flatMap { it.split(" • ").asSequence() }
-            .mapNotNull { part ->
+            .forEach { part ->
                 val separator = part.indexOf(": ")
-                if (separator <= 0) return@mapNotNull null
+                if (separator <= 0) return@forEach
                 val key = part.substring(0, separator).substringAfterLast('.').trim().lowercase()
                 val value = part.substring(separator + 2).trim()
-                if (key in supported && value.isNotBlank()) key to value else null
+                if (key !in supported || value.isBlank()) return@forEach
+
+                when (key) {
+                    "phone_accounts" -> {
+                        val decoded = ExternalSqliteStructuredFieldParser.parsePhoneAccounts(value)
+                        if (decoded.isEmpty() || decoded.any { it.rawFallback != null }) {
+                            collected += key to value
+                        } else {
+                            decoded.flatMap { it.fields }.forEach { (field, fieldValue) ->
+                                if (fieldValue.isNotBlank() && fieldValue != "—") {
+                                    collected += field to fieldValue
+                                }
+                            }
+                        }
+                    }
+                    "phone_more_data_row" -> {
+                        val decoded = ExternalSqliteStructuredFieldParser.parsePhoneMoreData(value)
+                        if (decoded == null || decoded.rawFallback != null) {
+                            collected += key to value
+                        } else {
+                            decoded.fields.forEach { (field, fieldValue) ->
+                                if (fieldValue.isNotBlank() && fieldValue != "—") {
+                                    collected += field to fieldValue
+                                }
+                            }
+                        }
+                    }
+                    else -> collected += key to value
+                }
             }
-            // A column can legitimately have several values. Deduplicate exact pairs only;
-            // deduplicating by key silently discarded every value after the first.
-            .distinct()
-            .take(12)
-            .toList()
+        // Keep distinct values for a repeated column; only identical pairs are collapsed.
+        return collected.distinct().take(12)
     }
 
     internal fun createOverlayDetailsButton(
@@ -490,7 +517,7 @@ object CallerOverlayManager {
                         "imsi_number" -> "IMSI"
                         "phone_serial" -> "الرقم التسلسلي"
                         "sim_numbers", "sim" -> "رقم الشريحة"
-                        else -> key
+                        else -> ExternalSqliteStructuredFieldParser.labelForKey(key)
                     }
                     val baseColor = when (key) {
                         "activation_state", "activation_address" -> primaryColor

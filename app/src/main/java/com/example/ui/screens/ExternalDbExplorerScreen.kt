@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.domain.importer.ExternalSqliteExplorerRepository
+import com.example.domain.importer.ExternalSqliteStructuredFieldParser
 import com.example.ui.theme.DaleelElevation
 import com.example.ui.theme.DaleelSpacing
 import kotlinx.coroutines.CancellationException
@@ -779,10 +780,7 @@ fun ExternalDbExplorerScreen(
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold
                                             )
-                                            Text(
-                                                hit.value.orEmpty(),
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
+                                            ExplorerRecordFields(listOf(hit.column to hit.value))
                                             Text(
                                                 "ROWID ${hit.rowId} • عرض السجل والارتباطات",
                                                 style = MaterialTheme.typography.labelSmall,
@@ -865,6 +863,7 @@ private fun explorerFieldGroupTitle(column: String): String = when (column.subst
     "number", "numbers", "phones", "sim_numbers", "search_field", "phone_serial",
     "sim_imei", "imei_number", "imsi", "imsi_number", "sim" -> "الأرقام ومعرّفات الاتصال"
     "name", "names", "phone_accounts" -> "الأسماء والحسابات"
+    "phone_more_data_row" -> "بيانات الجهاز والشريحة"
     "card_number", "card_type", "activation_state", "activation_address", "activation_date" ->
         "بيانات البطاقة والتفعيل"
     "created_at", "date", "note", "source", "source_code" -> "السجلات والمصادر"
@@ -885,21 +884,123 @@ private fun ExplorerRecordFields(fields: List<Pair<String, String?>>) {
                 color = MaterialTheme.colorScheme.primary
             )
             groupFields.forEach { (key, value) ->
+                when (key.substringAfterLast('.').lowercase()) {
+                    "phone_accounts" -> ExplorerPhoneAccountsPayload(value)
+                    "phone_more_data_row" -> ExplorerPhoneMoreDataPayload(value)
+                    else -> Column(
+                        modifier = Modifier.fillMaxWidth().padding(start = DaleelSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            key,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            value?.takeIf { it.isNotBlank() } ?: "—",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExplorerPhoneAccountsPayload(raw: String?) {
+    val accounts = ExternalSqliteStructuredFieldParser.parsePhoneAccounts(raw)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = DaleelSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+    ) {
+        Text(
+            "الحسابات المرتبطة",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.secondary
+        )
+        if (accounts.isEmpty()) {
+            Text("لا توجد بيانات حسابات.", style = MaterialTheme.typography.bodySmall)
+        }
+        accounts.forEach { account ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                )
+            ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = DaleelSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                    modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
                 ) {
                     Text(
-                        key,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        account.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
-                    Text(
-                        value?.takeIf { it.isNotBlank() } ?: "—",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    account.fields.forEach { (key, value) ->
+                        Text(
+                            "${ExternalSqliteStructuredFieldParser.labelForKey(key)}: $value",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    account.rawFallback?.let { rawValue ->
+                        Text(
+                            "تعذر تحليل JSON؛ النص الأصلي محفوظ للعرض:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(rawValue, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExplorerPhoneMoreDataPayload(raw: String?) {
+    val payload = ExternalSqliteStructuredFieldParser.parsePhoneMoreData(raw) ?: return
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(start = DaleelSpacing.sm),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+        ) {
+            Text(
+                payload.title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
+            payload.fields.forEach { (key, value) ->
+                Text(
+                    "${ExternalSqliteStructuredFieldParser.labelForKey(key)}: $value",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+            payload.rawFallback?.let { rawValue ->
+                Text(
+                    "تعذر تحليل JSON؛ النص الأصلي محفوظ للعرض:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Text(
+                    rawValue,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
             }
         }
     }
@@ -929,6 +1030,34 @@ private fun ExplorerRecordDetailsCard(
                 fontWeight = FontWeight.Bold
             )
             ExplorerRecordFields(details.record.fields)
+            if (details.unavailableRelations.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                    ) {
+                        Text(
+                            "علاقات لم تُفتح حفاظاً على فهارس المصدر الأصلية",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        details.unavailableRelations.forEach { reason ->
+                            Text(
+                                reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
             details.related.forEach { section ->
                 Text(
                     section.title,

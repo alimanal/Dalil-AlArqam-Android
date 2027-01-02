@@ -38,14 +38,14 @@ object ExternalSqliteExplorerRepository {
             return when (this) {
                 ALL -> true
                 PHONE -> when (table) {
-                    "companys_numbers" -> column in setOf("number", "sim_numbers")
+                    "companys_numbers" -> column in setOf("number", "sim_numbers", "sim_number")
                     "contacts_nambers", "contacts_nambers2" -> column == "phones"
                     "nambers_logs" -> column == "search_field"
                     "sources_data" -> column == "number"
                     else -> false
                 }
                 NAME -> when (table) {
-                    "companys_numbers" -> column == "names"
+                    "companys_numbers" -> column in setOf("names", "name")
                     "contacts_nambers", "contacts_nambers2" -> column == "name"
                     "sources_data" -> column == "name"
                     "sources" -> column == "source"
@@ -62,7 +62,7 @@ object ExternalSqliteExplorerRepository {
                     else -> false
                 }
                 IMSI_SIM -> when (table) {
-                    "companys_numbers" -> column == "imsi_number"
+                    "companys_numbers" -> column in setOf("imsi_number", "sim_numbers", "sim_number")
                     "rowdata" -> column == "sim"
                     "contacts_nambers", "contacts_nambers2" ->
                         column in setOf("imsi", "sim")
@@ -82,7 +82,7 @@ object ExternalSqliteExplorerRepository {
                     else -> false
                 }
                 COMPREHENSIVE_PHONE -> when (table) {
-                    "companys_numbers" -> column in setOf("number", "sim_numbers")
+                    "companys_numbers" -> column in setOf("number", "sim_numbers", "sim_number")
                     "contacts_nambers", "contacts_nambers2" -> column == "phones"
                     "nambers_logs", "search_logs" -> column == "search_field"
                     "rowdata" -> column == "phone_accounts"
@@ -90,7 +90,7 @@ object ExternalSqliteExplorerRepository {
                     else -> false
                 }
                 COMPREHENSIVE_NAME -> when (table) {
-                    "companys_numbers" -> column == "names"
+                    "companys_numbers" -> column in setOf("names", "name")
                     "contacts_nambers", "contacts_nambers2" -> column == "name"
                     "rowdata" -> column == "phone_accounts"
                     "sources_data" -> column == "name"
