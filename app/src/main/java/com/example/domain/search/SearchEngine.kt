@@ -483,17 +483,22 @@ class SearchEngine(
             }
         }
         val comprehensiveDeferred = async(Dispatchers.IO) {
-            if (!hasLookupKey) emptyList() else try {
+            if (!hasLookupKey) {
+                ExternalSqliteSourceRepository.ComprehensiveSearchResult(emptyList(), emptyList())
+            } else try {
                 externalSqliteSources?.searchEnabledRelationalRecords(
                     queries = externalKeys,
                     isPhoneQuery = true,
                     exactOnly = true,
                     limit = 8
-                ).orEmpty()
+                ) ?: ExternalSqliteSourceRepository.ComprehensiveSearchResult(emptyList(), emptyList())
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                emptyList()
+            } catch (error: Exception) {
+                ExternalSqliteSourceRepository.ComprehensiveSearchResult(
+                    emptyList(),
+                    listOf("تعذر فحص قواعد SQLite المرتبطة: ${error.message ?: error.javaClass.simpleName}")
+                )
             }
         }
         val compactNamesDeferred = async(Dispatchers.IO) {
@@ -503,7 +508,8 @@ class SearchEngine(
 
         val localNames = localNamesDeferred.await()
         val externalMatches = legacyExternalDeferred.await()
-        val comprehensiveMatches = comprehensiveDeferred.await()
+        val comprehensiveSearch = comprehensiveDeferred.await()
+        val comprehensiveMatches = comprehensiveSearch.matches
         val compactNames = compactNamesDeferred.await()
 
         val comprehensiveNames = comprehensiveMatches.flatMap { match ->
@@ -523,10 +529,7 @@ class SearchEngine(
                     }
                 }
         }
-        val comprehensiveDetails = comprehensiveMatches.flatMap { match ->
-            val coverageWarnings = match.indexed.details.unavailableSearchColumns.map { column ->
-                "${match.sourceName} • حقل لم يُبحث لغياب الفهرس الأصلي: $column"
-            }
+        val comprehensiveDetails = comprehensiveSearch.coverageWarnings + comprehensiveMatches.flatMap { match ->
             val records = (listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records })
                 .map { record ->
                     val fields = record.fields.mapNotNull { (column, value) ->
@@ -535,7 +538,7 @@ class SearchEngine(
                     (listOf("${match.sourceName} • ${record.table} • ROWID ${record.rowId}") + fields)
                         .joinToString(" • ")
                 }
-            coverageWarnings + records
+            records
         }.distinct().take(240)
 
         val externalNames = externalMatches.map { match ->

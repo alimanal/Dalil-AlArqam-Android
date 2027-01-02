@@ -523,6 +523,11 @@ class ExternalSqliteSourceRepository(
         val indexed: ExternalSqliteExplorerRepository.IndexedRecordDetails
     )
 
+    data class ComprehensiveSearchResult(
+        val matches: List<ComprehensiveSearchMatch>,
+        val coverageWarnings: List<String>
+    )
+
     data class ExplorerRecordSnapshot(
         val source: ExternalSqliteSourceEntity,
         val schema: ExternalSqliteExplorerRepository.Schema,
@@ -688,12 +693,13 @@ class ExternalSqliteSourceRepository(
         isPhoneQuery: Boolean,
         exactOnly: Boolean = false,
         limit: Int = 24
-    ): List<ComprehensiveSearchMatch> = withContext(Dispatchers.IO) {
+    ): ComprehensiveSearchResult = withContext(Dispatchers.IO) {
         require(limit in 1..100)
         val distinctQueries = queries.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (distinctQueries.isEmpty()) return@withContext emptyList()
+        if (distinctQueries.isEmpty()) return@withContext ComprehensiveSearchResult(emptyList(), emptyList())
 
         val result = mutableListOf<ComprehensiveSearchMatch>()
+        val coverageWarnings = mutableListOf<String>()
         val mode = if (isPhoneQuery) {
             ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_PHONE
         } else {
@@ -713,9 +719,15 @@ class ExternalSqliteSourceRepository(
             if (source.tableName != ALL_TABLES_READ_ONLY_MARKER) return@forEach
 
             val file = File(source.filePath)
-            if (!file.isFile || !file.canRead()) return@forEach
+            if (!file.isFile || !file.canRead()) {
+                coverageWarnings += "${source.displayName} • لم يُفحص المصدر: الملف غير موجود أو غير قابل للقراءة."
+                return@forEach
+            }
             val passphrase = resolveReadOnlyPassphrase(source)
-            if (source.encrypted && passphrase.isNullOrEmpty()) return@forEach
+            if (source.encrypted && passphrase.isNullOrEmpty()) {
+                coverageWarnings += "${source.displayName} • لم يُفحص المصدر: قاعدة البيانات مشفرة ولم تُفتح."
+                return@forEach
+            }
 
             try {
                 val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
@@ -723,6 +735,9 @@ class ExternalSqliteSourceRepository(
                     schema,
                     setOf(mode) + additionalModes
                 )
+                unavailableSearchColumns.forEach { column ->
+                    coverageWarnings += "${source.displayName} • حقل لم يشمله البحث لغياب الفهرس الأصلي: $column"
+                }
                 val indexed = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
                     source = source,
                     schema = schema,
@@ -748,14 +763,18 @@ class ExternalSqliteSourceRepository(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                // Locked or unavailable sources are skipped. Never degrade to a table scan.
+            } catch (error: Exception) {
+                coverageWarnings += "${source.displayName} • تعذر فحص المصدر: ${error.message ?: error.javaClass.simpleName}"
+                // Never degrade to a table scan.
             }
         }
 
-        result.distinctBy {
-            "${it.sourceId}|${it.indexed.hit.table}|${it.indexed.hit.rowId}"
-        }.take(limit)
+        ComprehensiveSearchResult(
+            matches = result.distinctBy {
+                "${it.sourceId}|${it.indexed.hit.table}|${it.indexed.hit.rowId}"
+            }.take(limit),
+            coverageWarnings = coverageWarnings.distinct().take(120)
+        )
     }
 
     /**
