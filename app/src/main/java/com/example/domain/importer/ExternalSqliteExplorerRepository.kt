@@ -733,6 +733,7 @@ object ExternalSqliteExplorerRepository {
         queue.addLast(row to 0)
         visited.add(table to rowId)
         var relatedCount = 0
+        val unavailableRelations = linkedSetOf<String>()
 
         while (queue.isNotEmpty() && relatedCount < maxRelatedRecords) {
             val (current, depth) = queue.removeFirst()
@@ -762,11 +763,20 @@ object ExternalSqliteExplorerRepository {
                 if (lookupValue.isNullOrEmpty()) continue
                 val relatedInfo = schema.tables.firstOrNull { it.name == relatedTable } ?: continue
                 // Never fan out through an unindexed relation: that would turn one record
-                // tap into a full scan of a multi-gigabyte external table.
-                val relatedRowIdColumn = relatedInfo.rowIdColumn ?: continue
+                // tap into a full scan of a multi-gigabyte external table. Surface the reason
+                // instead of silently presenting the relationship graph as complete.
+                val relatedRowIdColumn = relatedInfo.rowIdColumn
+                if (relatedRowIdColumn == null) {
+                    unavailableRelations += "$heading — تعذر الوصول: الجدول المرتبط لا يتيح ROWID."
+                    continue
+                }
                 val indexedLookup = lookupColumn in relatedInfo.indexedColumns
                 // Every relationship hop requires an original leading index. No table scans.
-                if (!indexedLookup) continue
+                if (!indexedLookup) {
+                    unavailableRelations +=
+                        "$heading — لم يُنفّذ الربط لأن $relatedTable.$lookupColumn بلا فهرس أصلي."
+                    continue
+                }
                 val key = "$heading • ${current.table}#${current.rowId}"
                 val remaining = (maxRelatedRecords - relatedCount).coerceAtLeast(0)
                 if (remaining == 0) break
@@ -800,7 +810,7 @@ object ExternalSqliteExplorerRepository {
                 records = records.distinctBy { it.table to it.rowId }
             )
         }
-        return RecordDetails(row, relatedSections)
+        return RecordDetails(row, relatedSections, unavailableRelations.toList())
     }
 
     private fun queryRecords(

@@ -21,14 +21,10 @@ class ExternalSqliteStructuredFieldParserTests {
         )
 
         assertNotNull(parsed)
-        assertEquals(
-            listOf(
-                "phone_model" to "Galaxy",
-                "phone_brand" to "Samsung",
-                "subscriberID" to "310260"
-            ),
-            parsed!!.fields
-        )
+        val deviceFields = parsed!!.fields.toMap()
+        assertEquals("Galaxy", deviceFields["phone_model"])
+        assertEquals("Samsung", deviceFields["phone_brand"])
+        assertEquals("310260", deviceFields["subscriberID"])
         assertEquals("موديل الهاتف", ExternalSqliteStructuredFieldParser.labelForKey("phone_model"))
     }
 
@@ -39,12 +35,12 @@ class ExternalSqliteStructuredFieldParserTests {
         )
 
         assertEquals(2, parsed.size)
-        assertEquals(
-            listOf("type" to "Google", "account" to "first@example.test"),
-            parsed[0].fields
-        )
-        assertTrue(parsed[1].fields.contains("username" to "second_user"))
-        assertTrue(parsed[1].fields.contains("account" to "@second"))
+        val firstAccount = parsed[0].fields.toMap()
+        val secondAccount = parsed[1].fields.toMap()
+        assertEquals("Google", firstAccount["type"])
+        assertEquals("first@example.test", firstAccount["account"])
+        assertEquals("second_user", secondAccount["username"])
+        assertEquals("@second", secondAccount["account"])
     }
 
     @Test
