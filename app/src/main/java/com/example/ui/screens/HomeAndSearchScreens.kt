@@ -121,6 +121,7 @@ import com.example.domain.search.ExternalRelationalSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.SearchResultItem
+import com.example.domain.importer.ExternalSqliteStructuredFieldParser
 import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelBadge
@@ -1625,6 +1626,34 @@ private fun ExternalRelationalDetailsDialog(
                     "السجل المطابق • ${match.details.record.table}",
                     match.details.record.fields
                 )
+                if (match.details.unavailableRelations.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = DaleelShapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                        ) {
+                            Text(
+                                "علاقات لم تُفتح لعدم وجود فهرس أصلي",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            match.details.unavailableRelations.forEach { reason ->
+                                Text(
+                                    reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
                 match.details.related.forEach { section ->
                     Text(
                         section.title,
@@ -1670,7 +1699,76 @@ private fun ExternalRelationalRecordSection(
             verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
         ) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            fields.forEach { (column, value) -> ExternalRelationalFieldRow(column, value) }
+            fields.forEach { (column, value) ->
+                when (column.substringAfterLast('.').lowercase()) {
+                    "phone_accounts" -> {
+                        val accounts = ExternalSqliteStructuredFieldParser.parsePhoneAccounts(value)
+                        Text(
+                            "الحسابات المرتبطة",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        if (accounts.isEmpty()) {
+                            Text("لا توجد بيانات حسابات.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        accounts.forEach { account ->
+                            ExternalRelationalStructuredPayload(
+                                parsed = account,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                        }
+                    }
+                    "phone_more_data_row" -> {
+                        ExternalSqliteStructuredFieldParser.parsePhoneMoreData(value)?.let { payload ->
+                            ExternalRelationalStructuredPayload(
+                                parsed = payload,
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                            )
+                        }
+                    }
+                    else -> ExternalRelationalFieldRow(column, value)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExternalRelationalStructuredPayload(
+    parsed: ExternalSqliteStructuredFieldParser.ParsedObject,
+    containerColor: Color
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DaleelShapes.medium,
+        colors = CardDefaults.cardColors(containerColor = containerColor)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+        ) {
+            Text(
+                parsed.title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            parsed.fields.forEach { (key, value) ->
+                Text(
+                    "${ExternalSqliteStructuredFieldParser.labelForKey(key)}: $value",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            parsed.rawFallback?.let { raw ->
+                Text(
+                    "تعذر تحليل JSON؛ النص الأصلي محفوظ للعرض:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(raw, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            }
         }
     }
 }
@@ -1707,7 +1805,7 @@ private fun ExternalRelationalFieldRow(
         "date" -> "التاريخ"
         "note" -> "الملاحظة"
         "search_field" -> "حقل البحث"
-        else -> column
+        else -> ExternalSqliteStructuredFieldParser.labelForKey(key)
     }
     Surface(
         modifier = Modifier.fillMaxWidth().testTag(testTag ?: "search_external_field_${key}"),
