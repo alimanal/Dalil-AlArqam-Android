@@ -1675,7 +1675,7 @@ private fun ExternalRelationalDetailsDialog(
                             verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
                         ) {
                             Text(
-                                "علاقات لم تُفتح لعدم وجود فهرس أصلي",
+                                "تنبيهات حول اكتمال الربط بين السجلات",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer

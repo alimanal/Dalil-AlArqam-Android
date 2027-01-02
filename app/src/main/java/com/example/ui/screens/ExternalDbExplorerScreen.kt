@@ -1062,7 +1062,7 @@ private fun ExplorerRecordDetailsCard(
                         verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
                     ) {
                         Text(
-                            "علاقات لم تُفتح حفاظاً على فهارس المصدر الأصلية",
+                            "تنبيهات حول اكتمال العلاقات بين السجلات",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer

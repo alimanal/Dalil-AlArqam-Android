@@ -809,7 +809,11 @@ object ExternalSqliteExplorerRepository {
                     arrayOf(lookupValue),
                     relatedTable
                 )
-                if (records.isEmpty()) continue
+                if (records.isEmpty()) {
+                    unavailableRelations +=
+                        "$heading — لم يُعثر على سجل مرتبط لقيمة مفتاح الربط في الجدول الأب/المرتبط."
+                    continue
+                }
                 sections.getOrPut(key) { mutableListOf() }.addAll(records)
                 for (record in records) {
                     if (visited.add(record.table to record.rowId)) {
