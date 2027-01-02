@@ -241,6 +241,7 @@ object ExternalSqliteExplorerRepository {
                     val partialColumn = cursor.getColumnIndex("partial")
                     while (cursor.moveToNext()) {
                         val indexName = cursor.getString(nameColumn)
+                        val isPartialIndex = partialColumn >= 0 && cursor.getInt(partialColumn) != 0
                         val indexColumns = mutableListOf<String>()
                         database.rawQuery("PRAGMA index_info(${quote(indexName)})", null).use { indexCursor ->
                             val columnName = indexCursor.getColumnIndexOrThrow("name")
@@ -252,7 +253,7 @@ object ExternalSqliteExplorerRepository {
                                     indexCursor.getString(columnName)
                                 }
                                 indexColumns += value
-                                if (indexCursor.getInt(sequence) == 0 && value != "<expression>") {
+                                if (!isPartialIndex && indexCursor.getInt(sequence) == 0 && value != "<expression>") {
                                     indexedColumns += value
                                 }
                             }
@@ -348,15 +349,18 @@ object ExternalSqliteExplorerRepository {
                     columns.filter { it.primaryKeyOrder > 0 }
                         .minByOrNull { it.primaryKeyOrder }?.let { indexed += it.name }
                     db.query("PRAGMA index_list(${quote(tableName)})", null).use { indexes ->
+                        val partialColumn = indexes.getColumnIndex("partial")
                         while (indexes.moveToNext()) {
                             val indexName = indexes.getString(indexes.getColumnIndexOrThrow("name"))
+                            val isPartialIndex = partialColumn >= 0 && indexes.getInt(partialColumn) != 0
                             db.query("PRAGMA index_info(${quote(indexName)})", null).use { indexColumns ->
                                 while (indexColumns.moveToNext()) {
                                     val sequenceIndex = indexColumns.getColumnIndex("seqno")
                                     val nameIndex = indexColumns.getColumnIndex("name")
                                     // A composite index only guarantees an indexed lookup on its
                                     // leading column; do not advertise later columns as fast paths.
-                                    if (sequenceIndex >= 0 && indexColumns.getInt(sequenceIndex) == 0 &&
+                                    if (!isPartialIndex &&
+                                        sequenceIndex >= 0 && indexColumns.getInt(sequenceIndex) == 0 &&
                                         nameIndex >= 0 && !indexColumns.isNull(nameIndex)
                                     ) {
                                         indexed += indexColumns.getString(nameIndex)

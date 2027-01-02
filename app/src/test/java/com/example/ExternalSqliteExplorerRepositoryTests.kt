@@ -403,6 +403,59 @@ class ExternalSqliteExplorerRepositoryTests {
         assertEquals(before, sha256(sourceFile))
     }
 
+    @Test
+    fun partialIndexesAreNotAdvertisedAsGeneralSearchIndexes() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(context.cacheDir, "partial-index-explorer-test").apply { mkdirs() }
+        val sourceFile = File(directory, "partial-index.db")
+        sourceFile.delete()
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+            db.execSQL("CREATE TABLE partial_records(id INTEGER PRIMARY KEY, value TEXT, enabled INTEGER)")
+            db.execSQL("CREATE INDEX idx_partial_value ON partial_records(value) WHERE enabled = 1")
+            db.execSQL("INSERT INTO partial_records(id, value, enabled) VALUES(1, 'needle', 0)")
+            db.execSQL("CREATE TABLE full_records(id INTEGER PRIMARY KEY, value TEXT)")
+            db.execSQL("CREATE INDEX idx_full_value ON full_records(value)")
+            db.execSQL("INSERT INTO full_records(id, value) VALUES(2, 'needle')")
+        }
+        val source = ExternalSqliteSourceEntity(
+            displayName = sourceFile.name,
+            filePath = sourceFile.absolutePath,
+            contentHash = sha256(sourceFile),
+            fileSizeBytes = sourceFile.length(),
+            tableName = "full_records",
+            nameColumn = "value",
+            phoneColumn = "value"
+        )
+        val schema = ExternalSqliteExplorerRepository.inspect(source)
+        val partial = schema.tables.single { it.name == "partial_records" }
+        val full = schema.tables.single { it.name == "full_records" }
+
+        assertFalse(partial.indexedColumns.contains("value"))
+        assertTrue(full.indexedColumns.contains("value"))
+        assertTrue(
+            ExternalSqliteExplorerRepository.unindexedSearchColumns(
+                schema,
+                setOf(ExternalSqliteExplorerRepository.SearchMode.ALL)
+            ).contains("partial_records.value")
+        )
+        assertFalse(
+            ExternalSqliteExplorerRepository.searchIndexed(
+                source,
+                schema,
+                "needle",
+                mode = ExternalSqliteExplorerRepository.SearchMode.ALL
+            ).any { it.table == "partial_records" && it.column == "value" }
+        )
+        assertTrue(
+            ExternalSqliteExplorerRepository.searchIndexed(
+                source,
+                schema,
+                "needle",
+                mode = ExternalSqliteExplorerRepository.SearchMode.ALL
+            ).any { it.table == "full_records" && it.column == "value" }
+        )
+    }
+
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
