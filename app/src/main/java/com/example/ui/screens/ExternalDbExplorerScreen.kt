@@ -726,6 +726,25 @@ fun ExternalDbExplorerScreen(
                                 Text("بحث سريع")
                             }
 
+                            val unindexedSearchColumns =
+                                ExternalSqliteExplorerRepository.unindexedSearchColumns(
+                                    currentSchema,
+                                    setOf(searchMode)
+                                )
+                            if (unindexedSearchColumns.isNotEmpty()) {
+                                ExplorerMessageCard(
+                                    message = "لم يُجرَ مسح كامل للأعمدة غير المفهرسة حفاظاً على أداء القاعدة. " +
+                                        "الحقول التي لم يشملها هذا البحث: " +
+                                        unindexedSearchColumns.take(8).joinToString("، ") +
+                                        (if (unindexedSearchColumns.size > 8) {
+                                            "، و${unindexedSearchColumns.size - 8} حقول أخرى. "
+                                        } else {
+                                            ". "
+                                        }) +
+                                        "عدم ظهور نتيجة لا يثبت خلو هذه الحقول من القيمة."
+                                )
+                            }
+
                             LazyColumn(
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(bottom = 104.dp),

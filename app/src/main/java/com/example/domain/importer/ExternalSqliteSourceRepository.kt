@@ -699,6 +699,13 @@ class ExternalSqliteSourceRepository(
         } else {
             ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_NAME
         }
+        val additionalModes = linkedSetOf(
+            ExternalSqliteExplorerRepository.SearchMode.IMEI_SERIAL,
+            ExternalSqliteExplorerRepository.SearchMode.IMSI_SIM,
+            ExternalSqliteExplorerRepository.SearchMode.CARD_NUMBER,
+            ExternalSqliteExplorerRepository.SearchMode.SEARCH_TEXT,
+            ExternalSqliteExplorerRepository.SearchMode.DEVICE_DATA
+        )
         dao.getEnabled().forEach { source ->
             currentCoroutineContext().ensureActive()
             val remaining = limit - result.size
@@ -712,6 +719,10 @@ class ExternalSqliteSourceRepository(
 
             try {
                 val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
+                val unavailableSearchColumns = ExternalSqliteExplorerRepository.unindexedSearchColumns(
+                    schema,
+                    setOf(mode) + additionalModes
+                )
                 val indexed = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
                     source = source,
                     schema = schema,
@@ -722,19 +733,17 @@ class ExternalSqliteSourceRepository(
                     maxRelatedRecords = 120,
                     mode = mode,
                     exactOnly = exactOnly,
-                    additionalModes = linkedSetOf(
-                        ExternalSqliteExplorerRepository.SearchMode.IMEI_SERIAL,
-                        ExternalSqliteExplorerRepository.SearchMode.IMSI_SIM,
-                        ExternalSqliteExplorerRepository.SearchMode.CARD_NUMBER,
-                        ExternalSqliteExplorerRepository.SearchMode.SEARCH_TEXT,
-                        ExternalSqliteExplorerRepository.SearchMode.DEVICE_DATA
-                    )
+                    additionalModes = additionalModes
                 )
                 indexed.forEach { match ->
                     result += ComprehensiveSearchMatch(
                         sourceId = source.id,
                         sourceName = source.displayName,
-                        indexed = match
+                        indexed = match.copy(
+                            details = match.details.copy(
+                                unavailableSearchColumns = unavailableSearchColumns
+                            )
+                        )
                     )
                 }
             } catch (error: CancellationException) {

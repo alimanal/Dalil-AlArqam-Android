@@ -1626,6 +1626,42 @@ private fun ExternalRelationalDetailsDialog(
                     "السجل المطابق • ${match.details.record.table}",
                     match.details.record.fields
                 )
+                if (match.details.unavailableSearchColumns.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = DaleelShapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                        ) {
+                            Text(
+                                "أعمدة لم يشملها البحث لغياب الفهرس الأصلي",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Text(
+                                match.details.unavailableSearchColumns.take(12).joinToString("، ") +
+                                    (if (match.details.unavailableSearchColumns.size > 12) {
+                                        "، و${match.details.unavailableSearchColumns.size - 12} حقلاً آخر."
+                                    } else {
+                                        "."
+                                    }),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Text(
+                                "لذلك لا تعني النتيجة الخالية من المطابقات غياب البيانات في هذه الأعمدة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
                 if (match.details.unavailableRelations.isNotEmpty()) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),

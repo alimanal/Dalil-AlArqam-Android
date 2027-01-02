@@ -168,7 +168,11 @@ object ExternalSqliteExplorerRepository {
 
     data class RecordDetails(
         val record: Record,
-        val related: List<RelatedSection>
+        val related: List<RelatedSection>,
+        /** Relations not expanded because the original source has no usable lookup index. */
+        val unavailableRelations: List<String> = emptyList(),
+        /** Searchable columns omitted because they have no original leading index. */
+        val unavailableSearchColumns: List<String> = emptyList()
     )
 
     data class IndexedRecordDetails(
@@ -694,6 +698,23 @@ object ExternalSqliteExplorerRepository {
         }
         return hits
     }
+
+    /**
+     * Lists columns in the requested search modes that cannot be queried by the indexed-only
+     * engine. This makes a zero-result search distinguishable from a complete table scan.
+     */
+    fun unindexedSearchColumns(schema: Schema, modes: Set<SearchMode>): List<String> =
+        schema.tables.flatMap { table ->
+            table.columns.asSequence()
+                .filter { column ->
+                    modes.any { mode -> mode.includes(table.name, column.name) } &&
+                        (!table.hasRowId || table.indexedColumns.none {
+                            it.equals(column.name, ignoreCase = true)
+                        })
+                }
+                .map { column -> "${table.name}.${column.name}" }
+                .toList()
+        }.distinct().sorted()
 
     private fun prefixUpperBound(prefix: String): String = prefix + '\uFFFF'
 

@@ -524,7 +524,10 @@ class SearchEngine(
                 }
         }
         val comprehensiveDetails = comprehensiveMatches.flatMap { match ->
-            (listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records })
+            val coverageWarnings = match.indexed.details.unavailableSearchColumns.map { column ->
+                "${match.sourceName} • حقل لم يُبحث لغياب الفهرس الأصلي: $column"
+            }
+            val records = (listOf(match.indexed.details.record) + match.indexed.details.related.flatMap { it.records })
                 .map { record ->
                     val fields = record.fields.mapNotNull { (column, value) ->
                         value?.takeIf { it.isNotBlank() }?.let { "${record.table}.$column: $it" }
@@ -532,6 +535,7 @@ class SearchEngine(
                     (listOf("${match.sourceName} • ${record.table} • ROWID ${record.rowId}") + fields)
                         .joinToString(" • ")
                 }
+            coverageWarnings + records
         }.distinct().take(240)
 
         val externalNames = externalMatches.map { match ->
