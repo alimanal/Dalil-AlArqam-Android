@@ -51,7 +51,7 @@ object SmsDateTimeParser {
         val key = if (dateValue.length <= 128 && timeValue.length <= 64) {
             CacheKey(dateValue, timeValue, zone.id, zone.rawOffset)
         } else null
-        val localCache = cache.get()
+        val localCache = requireNotNull(cache.get())
         if (key != null) localCache[key]?.let { return it }
         val parsed = parseUncached(dateValue, timeValue, zone)
         if (key != null && parsed != null) {
@@ -59,8 +59,7 @@ object SmsDateTimeParser {
             if (localCache.size > 128) {
                 val iterator = localCache.entries.iterator()
                 if (iterator.hasNext()) {
-                    iterator.next()
-                    iterator.remove()
+                    iterator.next().also { iterator.remove() }
                 }
             }
         }
@@ -115,7 +114,7 @@ object SmsDateTimeParser {
 
     private fun parseFormatted(value: String, patterns: List<String>, zone: TimeZone): Long? {
         for (pattern in patterns) {
-            val formatter = FORMATTERS.get().getValue(pattern)
+            val formatter = requireNotNull(FORMATTERS.get()).getValue(pattern)
             formatter.timeZone = zone
             val position = ParsePosition(0)
             val parsed = formatter.parse(value, position)

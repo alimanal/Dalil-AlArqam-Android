@@ -17,10 +17,22 @@ android {
     applicationId = "com.aistudio.daleel.alarqam"
     minSdk = 24
     targetSdk = 36
+    ndkVersion = "27.2.12479018"
+    ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
+    externalNativeBuild {
+      cmake { cppFlags += "-std=c++17" }
+    }
     versionCode = 1
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+      version = "3.22.1"
+    }
   }
 
   packaging {
@@ -154,10 +166,9 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.sqlite.ktx)
   implementation(libs.sqlcipher.android)
+  implementation(libs.libarchive.android)
   // Explicit provider: Android Conscrypt buffers large GCM updates; BC streams bounded updates.
   implementation(libs.bcprov.jdk18on)
-  // Pure-Java local archive reader; no network access or Android permissions are required.
-  implementation(libs.junrar)
   implementation(libs.libphonenumber)
   implementation(libs.jxl)
   implementation(libs.apache.poi)

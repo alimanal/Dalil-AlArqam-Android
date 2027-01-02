@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.BottomSheetDefaults
@@ -116,9 +117,11 @@ import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenLineType
 import com.example.domain.normalization.YemenOperator
 import com.example.domain.search.ExternalPhoneSearchResult
+import com.example.domain.search.ExternalRelationalSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.SearchResultItem
+import com.example.domain.importer.ExternalSqliteStructuredFieldParser
 import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelBadge
@@ -880,13 +883,15 @@ fun SearchScreen(
     initialCarrierFilter: SearchCarrierFilter = SearchCarrierFilter.ALL,
     onReversePhoneLookup: (String) -> Unit = {},
     smsPhoneLink: SmsArchiveAssociation? = null,
-    onOpenSmsPhoneLink: (SmsArchiveAssociation, String) -> Unit = { _, _ -> }
+    onOpenSmsPhoneLink: (SmsArchiveAssociation, String) -> Unit = { _, _ -> },
+    onOpenExternalRecord: (Long, String, Long) -> Unit = { _, _, _ -> }
 ) {
     var groupedMode by rememberSaveable { mutableStateOf(true) }
     var showSearchOptions by rememberSaveable { mutableStateOf(false) }
     var selectedCarrierFilter by rememberSaveable { mutableStateOf(initialCarrierFilter) }
     LaunchedEffect(initialCarrierFilter) { selectedCarrierFilter = initialCarrierFilter }
     var quickActionTarget by remember { mutableStateOf<SearchQuickAction?>(null) }
+    var selectedExternalDetails by remember { mutableStateOf<ExternalRelationalSearchResult?>(null) }
     val context = LocalContext.current
     val detectedNetwork = remember(query) {
         if (PhoneNormalizer.looksLikePhoneQuery(query)) {
@@ -896,6 +901,21 @@ fun SearchScreen(
     val resultGridState = rememberLazyGridState()
     val filteredInternalResults = response?.internalDirectoryResults.orEmpty()
         .filter { matchesCarrierFilter(it.rawPhone, selectedCarrierFilter) }
+    val filteredExternalRelationalResults = response?.externalRelationalResults.orEmpty()
+        .filter { match ->
+            if (selectedCarrierFilter == SearchCarrierFilter.ALL) {
+                true
+            } else {
+                val records = listOf(match.details.record) + match.details.related.flatMap { it.records }
+                records.any { record ->
+                    record.fields.any { (column, value) ->
+                        column in setOf("number", "phones", "sim_numbers", "search_field") &&
+                            !value.isNullOrBlank() &&
+                            matchesCarrierFilter(value, selectedCarrierFilter)
+                    }
+                }
+            }
+        }
     val filteredExternalNameResults = response?.externalNameResults.orEmpty()
         .filter { matchesCarrierFilter(it.phone, selectedCarrierFilter) }
     val filteredExternalPhoneResults = response?.externalPhoneResults.orEmpty()
@@ -1155,7 +1175,7 @@ fun SearchScreen(
         } else {
             val count = (if (groupedMode) filteredGroupedResults.size else filteredIndividualResults.size) +
                 filteredExternalPhoneResults.size + filteredExternalNameResults.size +
-                filteredInternalResults.size
+                filteredInternalResults.size + filteredExternalRelationalResults.size
             item(key = "result_count_header", span = { GridItemSpan(maxLineSpan) }) {
                 Box(modifier = Modifier.fillMaxWidth().testTag("search_results_list")) {
                     DaleelSectionHeader(
@@ -1174,12 +1194,112 @@ fun SearchScreen(
                 }
             } else {
                     var nextResultNumber = 1
+                    if (filteredExternalRelationalResults.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            DaleelSectionHeader(title = "البيانات المرتبطة من قواعد SQLite")
+                        }
+                        val resultStartNumber = nextResultNumber
+                        nextResultNumber += filteredExternalRelationalResults.size
+                        itemsIndexed(
+                            filteredExternalRelationalResults,
+                            key = { index, match ->
+                                "relational|${match.sourceId}|${match.hit.table}|${match.hit.rowId}|$index"
+                            },
+                            span = { _, _ -> GridItemSpan(maxLineSpan) }
+                        ) { index, match ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().testTag(
+                                    "search_relational_result_card_${match.sourceId}_${match.details.record.table}_${match.details.record.rowId}"
+                                ),
+                                shape = DaleelShapes.large,
+                                border = daleelCardBorder(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                                ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "${resultStartNumber + index}.",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.width(DaleelSpacing.xs))
+                                        Text(
+                                            match.details.record.table,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        DaleelBadge(text = "SQLite", variant = DaleelBadgeVariant.Neutral)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        DaleelBadge(text = "المصدر الخارجي", variant = DaleelBadgeVariant.Success)
+                                        Text(
+                                            match.sourceName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    ExternalRelationalFieldRow(
+                                        column = match.hit.column,
+                                        value = match.hit.value,
+                                        testTag = "search_external_hit_value"
+                                    )
+                                    val allRecords = listOf(match.details.record) + match.details.related.flatMap { it.records }
+                                    val priorityFields = allRecords.flatMap { it.fields }
+                                        .filter { (column, value) ->
+                                            value?.isNotBlank() == true && column.lowercase() in setOf(
+                                                "activation_state", "activation_address", "card_number", "card_type",
+                                                "source", "phone_accounts", "imei_number", "imsi_number"
+                                            )
+                                        }
+                                        .distinctBy { it.first.lowercase() to it.second }
+                                        .take(5)
+                                    val previewFields = priorityFields.ifEmpty {
+                                        match.details.record.fields.filter { !it.second.isNullOrBlank() }.take(3)
+                                    }
+                                    previewFields.forEach { (column, value) ->
+                                        ExternalRelationalFieldRow(column, value)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { selectedExternalDetails = match },
+                                        modifier = Modifier.fillMaxWidth().testTag(
+                                            "search_external_details_${match.sourceId}_${match.details.record.table}_${match.details.record.rowId}"
+                                        )
+                                    ) {
+                                        Text("عرض التفاصيل")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (filteredInternalResults.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
                         val resultStartNumber = nextResultNumber
                         nextResultNumber += filteredInternalResults.size
                         itemsIndexed(filteredInternalResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, hit ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            Row(Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(DaleelCorners.lg))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
+                                    RoundedCornerShape(DaleelCorners.lg)
+                                )
+                                .padding(DaleelSpacing.sm), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -1217,7 +1337,14 @@ fun SearchScreen(
                         nextResultNumber += filteredExternalNameResults.size
                         itemsIndexed(filteredExternalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            Row(Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(DaleelCorners.lg))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
+                                    RoundedCornerShape(DaleelCorners.lg)
+                                )
+                                .padding(DaleelSpacing.sm), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -1251,7 +1378,14 @@ fun SearchScreen(
                         nextResultNumber += filteredExternalPhoneResults.size
                         itemsIndexed(filteredExternalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            Row(Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(DaleelCorners.lg))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
+                                    RoundedCornerShape(DaleelCorners.lg)
+                                )
+                                .padding(DaleelSpacing.sm), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -1359,6 +1493,16 @@ fun SearchScreen(
         gridState = resultGridState,
         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp)
     )
+        selectedExternalDetails?.let { match ->
+            ExternalRelationalDetailsDialog(
+                match = match,
+                onDismiss = { selectedExternalDetails = null },
+                onOpenRecord = {
+                    selectedExternalDetails = null
+                    onOpenExternalRecord(match.sourceId, match.details.record.table, match.details.record.rowId)
+                }
+            )
+        }
     }
 
     quickActionTarget?.let { action ->
@@ -1449,6 +1593,277 @@ fun SearchScreen(
                     Text("عرض كافة الأسماء المرتبطة")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExternalRelationalDetailsDialog(
+    match: ExternalRelationalSearchResult,
+    onDismiss: () -> Unit,
+    onOpenRecord: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                Text("تفاصيل السجل المرتبط", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "${match.sourceName} • ${match.details.record.table} • ROWID ${match.details.record.rowId}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("search_external_details_dialog"),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+            ) {
+                ExternalRelationalRecordSection(
+                    "السجل المطابق • ${match.details.record.table}",
+                    match.details.record.fields
+                )
+                if (match.details.unavailableSearchColumns.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = DaleelShapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                        ) {
+                            Text(
+                                "أعمدة لم يشملها البحث لغياب الفهرس الأصلي",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Text(
+                                match.details.unavailableSearchColumns.take(12).joinToString("، ") +
+                                    (if (match.details.unavailableSearchColumns.size > 12) {
+                                        "، و${match.details.unavailableSearchColumns.size - 12} حقلاً آخر."
+                                    } else {
+                                        "."
+                                    }),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Text(
+                                "لذلك لا تعني النتيجة الخالية من المطابقات غياب البيانات في هذه الأعمدة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+                if (match.details.unavailableRelations.isNotEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = DaleelShapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                        ) {
+                            Text(
+                                "تنبيهات حول اكتمال الربط بين السجلات",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            match.details.unavailableRelations.forEach { reason ->
+                                Text(
+                                    reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+                match.details.related.forEach { section ->
+                    Text(
+                        section.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    section.records.forEach { record ->
+                        ExternalRelationalRecordSection(
+                            "${record.table} • ROWID ${record.rowId}",
+                            record.fields
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenRecord,
+                modifier = Modifier.testTag(
+                    "search_open_external_record_${match.sourceId}_${match.details.record.table}_${match.details.record.rowId}"
+                )
+            ) { Text("فتح في المستعرض") }
+        },
+        dismissButton = { OutlinedButton(onClick = onDismiss) { Text("إغلاق") } },
+        containerColor = MaterialTheme.colorScheme.surface
+    )
+}
+
+@Composable
+private fun ExternalRelationalRecordSection(
+    title: String,
+    fields: List<Pair<String, String?>>
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DaleelShapes.medium,
+        border = daleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            fields.forEach { (column, value) ->
+                when (column.substringAfterLast('.').lowercase()) {
+                    "phone_accounts" -> {
+                        val accounts = ExternalSqliteStructuredFieldParser.parsePhoneAccounts(value)
+                        Text(
+                            "الحسابات المرتبطة",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        if (accounts.isEmpty()) {
+                            Text("لا توجد بيانات حسابات.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        accounts.forEach { account ->
+                            ExternalRelationalStructuredPayload(
+                                parsed = account,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                        }
+                    }
+                    "phone_more_data_row" -> {
+                        ExternalSqliteStructuredFieldParser.parsePhoneMoreData(value)?.let { payload ->
+                            ExternalRelationalStructuredPayload(
+                                parsed = payload,
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                            )
+                        }
+                    }
+                    else -> ExternalRelationalFieldRow(column, value)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExternalRelationalStructuredPayload(
+    parsed: ExternalSqliteStructuredFieldParser.ParsedObject,
+    containerColor: Color
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DaleelShapes.medium,
+        colors = CardDefaults.cardColors(containerColor = containerColor)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+        ) {
+            Text(
+                parsed.title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            parsed.fields.forEach { (key, value) ->
+                Text(
+                    "${ExternalSqliteStructuredFieldParser.labelForKey(key)}: $value",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            parsed.rawFallback?.let { raw ->
+                Text(
+                    "تعذر تحليل JSON؛ النص الأصلي محفوظ للعرض:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(raw, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExternalRelationalFieldRow(
+    column: String,
+    value: String?,
+    testTag: String? = null
+) {
+    val key = column.substringAfterLast('.').lowercase()
+    val variant = when (key) {
+        "activation_state", "activation_address" -> DaleelBadgeVariant.Info
+        "card_number", "card_type" -> DaleelBadgeVariant.Warning
+        "source" -> DaleelBadgeVariant.Success
+        else -> DaleelBadgeVariant.Neutral
+    }
+    val label = when (key) {
+        "activation_state" -> "المحافظة"
+        "activation_address" -> "مكان التفعيل"
+        "card_number" -> "رقم البطاقة"
+        "card_type" -> "نوع البطاقة"
+        "source" -> "اسم المصدر"
+        "phone_accounts" -> "الحسابات المرتبطة"
+        "phone_more_data_row" -> "بيانات إضافية"
+        "phone_serial" -> "الرقم التسلسلي"
+        "imsi_number", "imsi" -> "IMSI"
+        "imei_number", "sim_imei" -> "IMEI"
+        "sim_numbers", "sim" -> "رقم الشريحة"
+        "phones", "number" -> "الرقم"
+        "names", "name" -> "الاسم"
+        "created_at" -> "تاريخ الإضافة"
+        "activation_date" -> "تاريخ التفعيل"
+        "date" -> "التاريخ"
+        "note" -> "الملاحظة"
+        "search_field" -> "حقل البحث"
+        else -> ExternalSqliteStructuredFieldParser.labelForKey(key)
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag(testTag ?: "search_external_field_${key}"),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
+        shape = RoundedCornerShape(DaleelCorners.md),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = DaleelSpacing.sm, vertical = DaleelSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+        ) {
+            DaleelBadge(text = label, variant = variant)
+            Text(
+                value?.takeIf { it.isNotBlank() } ?: "—",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

@@ -18,6 +18,25 @@ object SqliteDbImporter {
     private const val ROW_PROGRESS_INTERVAL = 10_000L
 
     private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+    private val LOGS_DB_REQUIRED_TABLES = setOf(
+        "companys_numbers", "contacts_nambers", "contacts_nambers2", "nambers_logs",
+        "search_logs", "rowdata", "sources_data", "sources"
+    )
+
+    /** Identifier columns are never valid phone columns, even when their values look numeric. */
+    fun isForbiddenPhoneColumnName(columnName: String): Boolean {
+        val normalized = columnName.trim().lowercase(java.util.Locale.ROOT)
+        return normalized == "id" || normalized.endsWith("_id")
+    }
+
+    fun isLogsDbLayout(tables: List<SqliteTableInfo>): Boolean {
+        val names = tables.map { it.name.lowercase(java.util.Locale.ROOT) }.toSet()
+        return names.containsAll(LOGS_DB_REQUIRED_TABLES)
+    }
+
+    /** Multi-table databases are opened in the read-only relational explorer, never flattened. */
+    fun shouldUseComprehensiveReadOnlyLink(tables: List<SqliteTableInfo>): Boolean =
+        tables.size > 3 || isLogsDbLayout(tables)
 
     fun isPlaintextSqliteFile(file: File): Boolean {
         if (!file.exists() || file.length() < 100) return false
@@ -247,8 +266,11 @@ object SqliteDbImporter {
     fun autoSuggestMapping(tables: List<SqliteTableInfo>): SqliteMappingConfig? {
         if (tables.isEmpty()) return null
 
+        fun safePhones(table: SqliteTableInfo): List<String> =
+            table.suggestedPhoneCols.filterNot(::isForbiddenPhoneColumnName)
+
         val nameTable = tables.firstOrNull { it.suggestedNameCol != null }
-        val phoneTable = tables.firstOrNull { it.suggestedPhoneCols.isNotEmpty() && it.name != nameTable?.name }
+        val phoneTable = tables.firstOrNull { safePhones(it).isNotEmpty() && it.name != nameTable?.name }
 
         // 1. Check Many-to-Many bridge table (has >= 2 FKs pointing to a name table and a phone table)
         if (nameTable != null && phoneTable != null) {
@@ -265,7 +287,7 @@ object SqliteDbImporter {
                     nameColumn = nameTable.suggestedNameCol!!,
                     namesJoinKeyColumn = fkToName.toColumn,
                     phonesTable = phoneTable.name,
-                    phoneColumns = phoneTable.suggestedPhoneCols,
+                    phoneColumns = safePhones(phoneTable),
                     phonesJoinKeyColumn = fkToPhone.toColumn,
                     bridgeTable = bridge.name,
                     bridgeToNamesColumn = fkToName.fromColumn,
@@ -290,7 +312,7 @@ object SqliteDbImporter {
 
         // 3. Check single table containing both name & phone columns (excluding pure bridge tables)
         val combinedTable = tables.firstOrNull {
-            it.suggestedNameCol != null && it.suggestedPhoneCols.isNotEmpty() && it.foreignKeys.size < 2
+            it.suggestedNameCol != null && safePhones(it).isNotEmpty() && it.foreignKeys.size < 2
         }
         if (combinedTable != null) {
             return SqliteMappingConfig(
@@ -298,7 +320,7 @@ object SqliteDbImporter {
                 namesTable = combinedTable.name,
                 nameColumn = combinedTable.suggestedNameCol!!,
                 phonesTable = combinedTable.name,
-                phoneColumns = combinedTable.suggestedPhoneCols
+                phoneColumns = safePhones(combinedTable)
             )
         }
 
@@ -1119,6 +1141,9 @@ object SqliteDbImporter {
     ): String {
         val namesTable = validTables[config.namesTable]!!
         requireColumn(namesTable, config.nameColumn)
+        require(config.phoneColumns.none(::isForbiddenPhoneColumnName)) {
+            "لا يجوز استخدام id أو أي عمود ينتهي بـ _id كرقم هاتف."
+        }
 
         return when (config.joinMode) {
             SqliteJoinMode.SINGLE_TABLE -> {
@@ -1203,11 +1228,8 @@ object SqliteDbImporter {
         var bestNameScore = -1.0
 
         cols.forEachIndexed { idx, col ->
-            val lowerCol = col.name.lowercase()
-            val isJoinIdCol = col.isPrimaryKey ||
-                col.name in fkColumns ||
-                lowerCol == "id" ||
-                lowerCol.endsWith("_id")
+            val isJoinIdCol = col.name in fkColumns ||
+                isForbiddenPhoneColumnName(col.name)
             if (isJoinIdCol) return@forEachIndexed
 
             val values = samples.mapNotNull { it.getOrNull(idx)?.takeIf { v -> v.isNotBlank() } }

@@ -503,7 +503,7 @@ while (( attempt <= 2 )); do
   set +e
   ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.smsPreviewBudgetMs=3000 \
-    -Pandroid.testInstrumentationRunnerArguments.class="com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests#archiveOverviewDoesNotRecountMessageRowsUntilSourceFileCompletion,com.example.SmsArchiveParallelPipelineSqlCipherTests#rowCheckpointResumesAfterSqlCipherCommitWindowWithoutLosingOrDuplicatingRows,com.example.SmsArchiveParallelPipelineSqlCipherTests#actualBatchWorkerResumesCommittedSqlCipherRowAndCompletesArchive,com.example.SmsArchiveParallelPipelineSqlCipherTests#bulkYearMovePreservesMessagesFilesOwnersAndRemovesOnlyEmptyOldContainers,com.example.SmsArchiveParallelPipelineSqlCipherTests#parallelProducersUseOneSqlCipherWriterAndDeduplicateAcrossSources,com.example.ExternalSqliteSourceSqlCipherTests" \
+    -Pandroid.testInstrumentationRunnerArguments.class="com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests#archiveOverviewDoesNotRecountMessageRowsUntilSourceFileCompletion,com.example.SmsArchiveParallelPipelineSqlCipherTests#rowCheckpointResumesAfterSqlCipherCommitWindowWithoutLosingOrDuplicatingRows,com.example.SmsArchiveParallelPipelineSqlCipherTests#actualBatchWorkerResumesCommittedSqlCipherRowAndCompletesArchive,com.example.SmsArchiveParallelPipelineSqlCipherTests#bulkYearMovePreservesMessagesFilesOwnersAndRemovesOnlyEmptyOldContainers,com.example.SmsArchiveParallelPipelineSqlCipherTests#parallelProducersUseOneSqlCipherWriterAndDeduplicateAcrossSources,com.example.ExternalSqliteSourceSqlCipherTests,com.example.ExternalSqliteExplorerSqlCipherTests#automaticEightTableLogLayoutSearchAndParentLookupsWorkOnSqlCipher" \
     2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
   gradle_status=${PIPESTATUS[0]}
   set -e
@@ -514,7 +514,8 @@ while (( attempt <= 2 )); do
     if grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
        grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
        grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
-       grep -Eq 'run finished:[[:space:]]*7 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
+       grep -Eq 'started: .*automaticEightTableLogLayoutSearchAndParentLookupsWorkOnSqlCipher' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+       grep -Eq 'run finished:[[:space:]]*8 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
       break
     fi
     # Gradle may report BUILD SUCCESSFUL when the Android test runner could not
@@ -587,7 +588,7 @@ while (( attempt <= 2 )); do
   fi
 
   instrumentation_started=false
-  if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests|started: .*ExternalSqliteSourceSqlCipherTests' \
+  if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests|started: .*ExternalSqliteSourceSqlCipherTests|started: .*ExternalSqliteExplorerSqlCipherTests' \
        "$RUNNER_TEMP/android15-startup-logcat.txt"; then
     instrumentation_started=true
   fi
@@ -625,6 +626,7 @@ fi
 grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt"
 grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
 grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
-grep -Eq 'run finished:[[:space:]]*7 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
+grep -Eq 'started: .*automaticEightTableLogLayoutSearchAndParentLookupsWorkOnSqlCipher' "$RUNNER_TEMP/android15-startup-logcat.txt"
+grep -Eq 'run finished:[[:space:]]*8 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
   "$RUNNER_TEMP/android15-startup-logcat.txt"
-echo "Android 15 integration passed: 1 isolated backup/restore test plus 7 interpreter-mode startup, SQLCipher checkpoint/worker, and external-source tests (8 total, 0 failed, 0 ignored)."
+echo "Android 15 integration passed: 1 isolated backup/restore test plus 8 startup, SQLCipher checkpoint/worker, external-source and eight-table explorer tests (9 total, 0 failed, 0 ignored)."

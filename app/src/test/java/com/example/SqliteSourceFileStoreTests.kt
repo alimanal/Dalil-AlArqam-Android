@@ -5,11 +5,14 @@ import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import com.example.domain.importer.SqliteSourceFileStore
 import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.NativeRarExtractor
+import com.example.domain.importer.NativeZipExtractor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -93,11 +96,12 @@ class SqliteSourceFileStoreTests {
             val store = SqliteSourceFileStore(
                 app.contentResolver,
                 root,
-                app
-            ) { _, _ ->
-                allocatableSpaceChecks.incrementAndGet()
-                Long.MAX_VALUE
-            }
+                app,
+                availableBytes = { _, _ ->
+                    allocatableSpaceChecks.incrementAndGet()
+                    Long.MAX_VALUE
+                }
+            )
 
             val staged = store.stage(uri, expectedSizeBytes = sourceBytes.size.toLong())
 
@@ -115,6 +119,8 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageZipExtractsSingleDatabaseWithoutWritingArchivePaths() = runBlocking {
+        // Android native ZIP execution is covered by NativeRarExtractorInstrumentationTests.
+        assumeTrue("Native ZIP JNI is unavailable in the host Robolectric runtime", NativeZipExtractor.isNativeAvailable())
         val root = createTempDirectory("sqlite-zip-stage-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -142,6 +148,8 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageZipRejectsArchiveWithoutDatabaseAndCleansPartialFiles() = runBlocking {
+        // Android native ZIP execution is covered by NativeRarExtractorInstrumentationTests.
+        assumeTrue("Native ZIP JNI is unavailable in the host Robolectric runtime", NativeZipExtractor.isNativeAvailable())
         val root = createTempDirectory("sqlite-zip-empty-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -162,6 +170,8 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageZipRejectsMultipleDatabaseEntriesAndCleansPartialFiles() = runBlocking {
+        // Android native ZIP execution is covered by NativeRarExtractorInstrumentationTests.
+        assumeTrue("Native ZIP JNI is unavailable in the host Robolectric runtime", NativeZipExtractor.isNativeAvailable())
         val root = createTempDirectory("sqlite-zip-multiple-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -183,6 +193,8 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageZipRejectsTraversalEntryAndCleansPartialFiles() = runBlocking {
+        // Android native ZIP execution is covered by NativeRarExtractorInstrumentationTests.
+        assumeTrue("Native ZIP JNI is unavailable in the host Robolectric runtime", NativeZipExtractor.isNativeAvailable())
         val root = createTempDirectory("sqlite-zip-traversal-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -203,6 +215,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageDetectsRar4ByMagicBytesWithArbitraryExtensionAndVerifiesSha256() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar4-stage-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -239,6 +252,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageRejectsRarWithoutDatabaseAndCleansPartialFiles() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar-empty-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -257,6 +271,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageRejectsRarTraversalEntryWithoutCreatingOutsideFiles() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar-traversal-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -275,6 +290,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun stageRejectsPasswordProtectedRarWithArabicMessage() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar-protected-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
@@ -297,6 +313,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun validRar5IsParsedInsteadOfBeingMisclassifiedAsUnsupported() = runBlocking {
+        assumeTrue("Native archive extraction is verified in Android instrumentation tests.", NativeRarExtractor.isAvailable())
         val root = createTempDirectory("sqlite-rar5-supported-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()

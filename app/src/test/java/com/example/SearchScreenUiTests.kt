@@ -25,6 +25,8 @@ import androidx.compose.ui.test.hasText
 import com.example.domain.search.SearchResponse
 import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.domain.search.ExternalNameSearchResult
+import com.example.domain.search.ExternalRelationalSearchResult
+import com.example.domain.importer.ExternalSqliteExplorerRepository
 import com.example.domain.search.GroupedPhoneResult
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
@@ -839,5 +841,103 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("app_info_android_restrictions_toggle").performClick()
         composeRule.onNodeWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertIsDisplayed()
     }
+
+    @Test
+    fun relationalSearchCardShowsLinkedFieldsAndOpensExactExplorerRecord() {
+        val relationship = ExternalSqliteExplorerRepository.Relationship(
+            childTable = "contacts_nambers",
+            childColumn = "row_data_id",
+            parentTable = "rowdata",
+            parentColumn = "id",
+            inferred = true
+        )
+        val response = SearchResponse(
+            query = "777100001",
+            isPhoneQuery = true,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 2L,
+            externalRelationalResults = listOf(
+                ExternalRelationalSearchResult(
+                    sourceId = 77L,
+                    sourceName = "logsdb.db",
+                    hit = ExternalSqliteExplorerRepository.SearchHit(
+                        table = "contacts_nambers",
+                        rowId = 201L,
+                        column = "phones",
+                        value = "777100001"
+                    ),
+                    details = ExternalSqliteExplorerRepository.RecordDetails(
+                        record = ExternalSqliteExplorerRepository.Record(
+                            table = "contacts_nambers",
+                            rowId = 201L,
+                            fields = listOf(
+                                "name" to "Alice",
+                                "phones" to "777100001",
+                                "sim_imei" to "IMEI-001",
+                                "phone_serial" to "SERIAL-001",
+                                "created_at" to "2026-01-03"
+                            )
+                        ),
+                        related = listOf(
+                            ExternalSqliteExplorerRepository.RelatedSection(
+                                title = "contacts_nambers.row_data_id → rowdata.id",
+                                table = "rowdata",
+                                relationship = relationship,
+                                records = listOf(
+                                    ExternalSqliteExplorerRepository.Record(
+                                        table = "rowdata",
+                                        rowId = 101L,
+                                        fields = listOf(
+                                            "phone_accounts" to "777100006 accounts payload",
+                                            "phone_more_data_row" to "extra device data",
+                                            "phone_serial" to "SERIAL-001"
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val opened = mutableStateOf<Triple<Long, String, Long>?>(null)
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "777100001",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE,
+                    onOpenExternalRecord = { sourceId, table, rowId ->
+                        opened.value = Triple(sourceId, table, rowId)
+                    }
+                )
+            }
+        }
+
+        val searchScreen = composeRule.onNodeWithTag("search_screen")
+        // The result grid is nested in the parent lazy list; compose its section first.
+        searchScreen.performScrollToKey("result_count_header")
+        searchScreen.performScrollToKey("relational|77|contacts_nambers|201|0")
+        composeRule.onNodeWithTag("search_relational_result_card_77_contacts_nambers_201").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_external_hit_value").assertIsDisplayed()
+        composeRule.onNodeWithText("عرض التفاصيل").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_external_details_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Alice").assertExists()
+        composeRule.onAllNodesWithText("777100006 accounts payload").assertCountEquals(2)
+        composeRule.onNodeWithText("extra device data").assertExists()
+        composeRule.onNodeWithTag("search_open_external_record_77_contacts_nambers_201")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(Triple(77L, "contacts_nambers", 201L), opened.value)
+    }
+
 
 }

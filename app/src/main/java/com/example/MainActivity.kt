@@ -7,6 +7,7 @@ import androidx.core.graphics.drawable.toDrawable
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -111,6 +112,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.caller.CallCapabilitiesHelper
+import com.example.caller.CallerOverlayManager
 import com.example.ui.components.PhoneDetailsBottomSheet
 import com.example.ui.components.InstallationAccessScreen
 import com.example.ui.components.SessionLoginScreen
@@ -120,6 +122,7 @@ import com.example.ui.screens.AppInfoScreen
 import com.example.ui.screens.BackupRestoreScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.ExceptionsScreen
+import com.example.ui.screens.ExternalDbExplorerScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.ImportDatabaseScreen
 import com.example.ui.screens.ImportSpreadsheetScreen
@@ -152,10 +155,13 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.hazeEffect
 
 class MainActivity : ComponentActivity() {
+    private var externalRecordLaunchTarget by mutableStateOf<com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val initialLookupPhone = intent?.getStringExtra("lookup_phone")
+        externalRecordLaunchTarget = readExternalRecordTarget(intent)
         val daleelApplication = application as DaleelApplication
         daleelApplication.startDatabaseStartupCheck()
         setContent {
@@ -166,9 +172,34 @@ class MainActivity : ComponentActivity() {
                     message = startupState.errorMessage.orEmpty(),
                     onRetry = { daleelApplication.retryDatabaseStartup() }
                 )
-                else -> DaleelRootApp(initialLookupPhone = initialLookupPhone)
+                else -> DaleelRootApp(
+                    initialLookupPhone = initialLookupPhone,
+                    initialExternalRecordTarget = externalRecordLaunchTarget,
+                    onExternalRecordTargetConsumed = { externalRecordLaunchTarget = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        externalRecordLaunchTarget = readExternalRecordTarget(intent)
+    }
+
+    private fun readExternalRecordTarget(
+        intent: Intent?
+    ): com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget? {
+        val sourceId = intent?.getLongExtra(CallerOverlayManager.EXTRA_EXTERNAL_SOURCE_ID, -1L) ?: -1L
+        val table = intent?.getStringExtra(CallerOverlayManager.EXTRA_EXTERNAL_TABLE)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val rowId = intent.getLongExtra(CallerOverlayManager.EXTRA_EXTERNAL_ROW_ID, -1L)
+        if (sourceId <= 0L || rowId < 0L) return null
+        return com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget(
+            sourceId = sourceId,
+            table = table,
+            rowId = rowId
+        )
     }
 }
 
@@ -250,6 +281,8 @@ private data class PendingPinAction(
 @Composable
 fun DaleelRootApp(
     initialLookupPhone: String? = null,
+    initialExternalRecordTarget: com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget? = null,
+    onExternalRecordTargetConsumed: () -> Unit = {},
     mainVm: DaleelViewModel = viewModel(),
     importVm: ImportViewModel = viewModel(),
     backupVm: BackupViewModel = viewModel(),
@@ -327,6 +360,9 @@ fun DaleelRootApp(
 
         var pendingSearchCarrierFilter by rememberSaveable { mutableStateOf(SearchCarrierFilter.ALL) }
         var pendingPhoneSearch by rememberSaveable { mutableStateOf<String?>(null) }
+        var pendingExternalExplorerTarget by remember {
+            mutableStateOf<com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget?>(null)
+        }
         var skipSearchClearForReverseLookup by remember { mutableStateOf(false) }
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
@@ -387,6 +423,15 @@ fun DaleelRootApp(
             }
         }
 
+        LaunchedEffect(initialExternalRecordTarget) {
+            val target = initialExternalRecordTarget ?: return@LaunchedEffect
+            pendingExternalExplorerTarget = target
+            navController.navigate(AppRoute.ExternalDbExplorer) {
+                launchSingleTop = true
+            }
+            onExternalRecordTargetConsumed()
+        }
+
         fun handleUnifiedBack() {
             when {
                 currentDestination?.hasRoute<AppRoute.SmsArchives>() == true -> {
@@ -424,6 +469,7 @@ fun DaleelRootApp(
                 DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
                 DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
                 DrawerNavItem("المصادر المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources", "إدارة الدليل"),
+                DrawerNavItem("مستعرض القواعد المرتبطة", Icons.Filled.TableChart, AppRoute.ExternalDbExplorer, "nav_external_explorer", "إدارة الدليل"),
                 DrawerNavItem("أرقام تحتاج مراجعة", Icons.Filled.ErrorOutline, AppRoute.InvalidNumbers, "nav_invalid", "إدارة الدليل"),
                 DrawerNavItem("قائمة الاستثناءات", Icons.Filled.Block, AppRoute.Exceptions, "nav_exceptions", "إدارة الدليل"),
                 DrawerNavItem("التصنيفات", Icons.Filled.Category, AppRoute.Categories, "nav_categories", "إدارة الدليل"),
@@ -444,6 +490,7 @@ fun DaleelRootApp(
             currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true -> "استيراد SQLite"
             currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true -> "إدارة قاعدة البيانات"
             currentDestination?.hasRoute<AppRoute.ManageSources>() == true -> "الملفات المستوردة"
+            currentDestination?.hasRoute<AppRoute.ExternalDbExplorer>() == true -> "مستعرض القواعد الخارجية"
             currentDestination?.hasRoute<AppRoute.InvalidNumbers>() == true -> "الأرقام غير الصالحة"
             currentDestination?.hasRoute<AppRoute.Exceptions>() == true -> "قائمة الاستثناءات"
             currentDestination?.hasRoute<AppRoute.Categories>() == true -> "إدارة التصنيفات"
@@ -524,7 +571,7 @@ fun DaleelRootApp(
                                 it.route == AppRoute.SearchByName || it.route == AppRoute.SearchByPhone ||
                                 it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo ||
                                 it.route == AppRoute.SmsAssociationSearch || it.route == AppRoute.ImportDatabase ||
-                                it.route == AppRoute.ManageSources
+                                it.route == AppRoute.ManageSources || it.route == AppRoute.ExternalDbExplorer
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
                             Text(
@@ -554,6 +601,7 @@ fun DaleelRootApp(
                                         "nav_import_db" -> currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true
                                         "nav_manage_db" -> currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true
                                         "nav_sources" -> currentDestination?.hasRoute<AppRoute.ManageSources>() == true
+                                         "nav_external_explorer" -> currentDestination?.hasRoute<AppRoute.ExternalDbExplorer>() == true
                                         "nav_invalid" -> currentDestination?.hasRoute<AppRoute.InvalidNumbers>() == true
                                         "nav_exceptions" -> currentDestination?.hasRoute<AppRoute.Exceptions>() == true
                                         "nav_categories" -> currentDestination?.hasRoute<AppRoute.Categories>() == true
@@ -763,7 +811,8 @@ fun DaleelRootApp(
                                         if (isOwner || it == AppRoute.Home || it == AppRoute.Search ||
                                             it == AppRoute.SearchByName || it == AppRoute.SearchByPhone ||
                                             it == AppRoute.SmsAssociationSearch || it == AppRoute.AppInfo ||
-                                            it == AppRoute.ImportDatabase || it == AppRoute.ManageSources
+                                            it == AppRoute.ImportDatabase || it == AppRoute.ManageSources ||
+                                            it == AppRoute.ExternalDbExplorer
                                         ) navigateTo(it)
                                     },
                                 )
@@ -800,6 +849,13 @@ fun DaleelRootApp(
                                     onNavigate = { navigateTo(it, clearSearchQuery = false) },
                                     mode = SearchScreenMode.NAME,
                                     initialCarrierFilter = pendingSearchCarrierFilter,
+                                    onOpenExternalRecord = { sourceId, table, rowId ->
+                                        pendingExternalExplorerTarget =
+                                            com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget(
+                                                sourceId, table, rowId
+                                            )
+                                        navigateTo(AppRoute.ExternalDbExplorer, clearSearchQuery = false)
+                                    },
                                     onReversePhoneLookup = { normalizedPhone ->
                                         skipSearchClearForReverseLookup = true
                                         pendingPhoneSearch = normalizedPhone
@@ -839,6 +895,13 @@ fun DaleelRootApp(
                                     onOpenSmsPhoneLink = { association, phone ->
                                         smsVm.openLinkedSmsConversation(association, phone)
                                         navigateTo(AppRoute.SmsAssociationSearch, clearSearchQuery = false)
+                                    },
+                                    onOpenExternalRecord = { sourceId, table, rowId ->
+                                        pendingExternalExplorerTarget =
+                                            com.example.domain.importer.ExternalSqliteExplorerRepository.RecordTarget(
+                                                sourceId, table, rowId
+                                            )
+                                        navigateTo(AppRoute.ExternalDbExplorer, clearSearchQuery = false)
                                     }
                                 )
                             }
@@ -1067,6 +1130,9 @@ fun DaleelRootApp(
                                 ImportDatabaseScreen(
                                     state = dbState,
                                     onPickDatabase = { importVm.loadDatabaseUri(it) },
+                                    onGenerateSchemaReport = { uri, onReportReady ->
+                                        importVm.generateDatabaseSchemaReport(uri, onReportReady)
+                                    },
                                     onPickDatabases = { importVm.loadDatabaseUris(it) },
                                     onPickDatabaseFolder = { importVm.loadDatabaseTree(it) },
                                     onSubmitPassphrase = { importVm.inspectTempDatabaseWithPassphrase(it) },
@@ -1176,6 +1242,19 @@ fun DaleelRootApp(
                                         importVm.unlockExternalSqliteSource(id, passphrase, result)
                                     },
                                     isOwner = isOwner
+                                )
+                            }
+
+                            composable<AppRoute.ExternalDbExplorer> {
+                                val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
+                                ExternalDbExplorerScreen(
+                                    sources = externalSqliteSources,
+                                    initialTarget = pendingExternalExplorerTarget,
+                                    onLoadInitialRecord = { sourceId, table, rowId ->
+                                        val snapshot = importVm.loadExternalExplorerRecord(sourceId, table, rowId)
+                                        snapshot.schema to snapshot.details
+                                    },
+                                    onInitialTargetConsumed = { pendingExternalExplorerTarget = null }
                                 )
                             }
 

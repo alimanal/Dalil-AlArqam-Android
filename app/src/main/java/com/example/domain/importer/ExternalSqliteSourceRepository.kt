@@ -100,6 +100,9 @@ class ExternalSqliteSourceRepository(
         persistLegacySingleTableMapping: Boolean = true
     ): Registration {
         val selectedPhoneColumns = phoneColumns.filter { it.isNotBlank() }.distinct()
+        require(selectedPhoneColumns.none(SqliteDbImporter::isForbiddenPhoneColumnName)) {
+            "لا يجوز استخدام id أو أي عمود ينتهي بـ _id كرقم هاتف."
+        }
         require(tableName.isNotBlank() && nameColumn.isNotBlank() && selectedPhoneColumns.isNotEmpty()) {
             "يجب تحديد الجدول وعمود الاسم وعمود رقم واحد على الأقل."
         }
@@ -181,6 +184,75 @@ class ExternalSqliteSourceRepository(
 
 
     /**
+     * Registers a complete multi-table source for the relational explorer only.
+     *
+     * No contact mapping, phone/name index, sidecar, or row import is created. Empty legacy
+     * mapping columns are an explicit marker that makes every phone-lookup path skip this source;
+     * the relational explorer still reads the original file in OPEN_READONLY mode.
+     */
+    suspend fun registerExplorerOnlyStagedFile(
+        stagedFile: File,
+        contentHash: String,
+        sizeBytes: Long,
+        displayName: String,
+        passphrase: String? = null,
+        rememberPassphraseForBackground: Boolean = false
+    ): Registration {
+        require(stagedFile.isFile && stagedFile.canRead()) {
+            "نسخة قاعدة البيانات المجهزة غير موجودة أو غير قابلة للقراءة."
+        }
+        try {
+            val existing = dao.findByContentHash(contentHash)
+            if (existing != null) {
+                store.delete(stagedFile)
+                if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
+                val credentialSaved = updateBackgroundCredential(
+                    existing.id, passphrase, rememberPassphraseForBackground
+                )
+                return Registration(existing, emptyList(), true, credentialSaved)
+            }
+
+            val source = ExternalSqliteSourceEntity(
+                displayName = displayName,
+                filePath = stagedFile.absolutePath,
+                contentHash = contentHash,
+                fileSizeBytes = sizeBytes,
+                tableName = ALL_TABLES_READ_ONLY_MARKER,
+                nameColumn = "",
+                phoneColumn = "",
+                phoneColumnsJson = "[]",
+                encrypted = !passphrase.isNullOrEmpty(),
+                indexingState = "NOT_REQUIRED",
+                nameIndexState = "NOT_REQUIRED",
+                statisticsState = "NOT_REQUIRED",
+                lastVerifiedAt = System.currentTimeMillis()
+            )
+            val id = dao.insert(source)
+            if (id < 0L) {
+                store.delete(stagedFile)
+                val duplicate = dao.findByContentHash(contentHash)
+                    ?: throw IllegalStateException("تعذر تسجيل قاعدة البيانات للاستكشاف الشامل.")
+                if (!passphrase.isNullOrEmpty()) unlockedPassphrases[duplicate.id] = passphrase
+                val credentialSaved = updateBackgroundCredential(
+                    duplicate.id, passphrase, rememberPassphraseForBackground
+                )
+                return Registration(duplicate, emptyList(), true, credentialSaved)
+            }
+
+            if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
+            val credentialSaved = updateBackgroundCredential(id, passphrase, rememberPassphraseForBackground)
+            return Registration(source.copy(id = id), emptyList(), false, credentialSaved)
+        } catch (error: Throwable) {
+            runCatching {
+                if (stagedFile.exists()) check(store.delete(stagedFile)) {
+                    "تعذر حذف النسخة المرحلية بعد فشل تسجيل المصدر الشامل."
+                }
+            }.exceptionOrNull()?.let(error::addSuppressed)
+            throw error
+        }
+    }
+
+    /**
      * Persists one logical mapping without copying or modifying the external SQLite file.
      * The source remains a single physical file; mappings are small Room metadata rows.
      */
@@ -195,6 +267,9 @@ class ExternalSqliteSourceRepository(
         require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود." }
         require(config.nameColumn.isNotBlank() && config.namesTable.isNotBlank()) {
             "حدد جدول الأسماء وعمود الاسم."
+        }
+        require(config.phoneColumns.none(SqliteDbImporter::isForbiddenPhoneColumnName)) {
+            "لا يجوز استخدام id أو أي عمود ينتهي بـ _id كرقم هاتف."
         }
         val namesColumns = SqliteSourceSearchEngine.inspectTableColumns(file, config.namesTable, passphrase)
         require(config.nameColumn in namesColumns) { "عمود الاسم غير موجود في جدول الأسماء." }
@@ -314,9 +389,10 @@ class ExternalSqliteSourceRepository(
                     json.optString(index).takeIf { it.isNotBlank() }
                 }.distinct()
             }.getOrDefault(emptyList())
+            // Defend against mappings saved by older versions that could contain id/_id.
             val phoneColumns = storedPhoneColumns.ifEmpty {
                 if (mode == SqliteJoinMode.SINGLE_TABLE) legacyPhoneColumns else emptyList()
-            }
+            }.filterNot(SqliteDbImporter::isForbiddenPhoneColumnName)
             if (phoneColumns.isEmpty()) return@mapNotNull null
             SqliteMappingConfig(
                 joinMode = mode,
@@ -364,6 +440,7 @@ class ExternalSqliteSourceRepository(
      */
     private suspend fun effectiveMappingConfigs(source: ExternalSqliteSourceEntity): List<SqliteMappingConfig> {
         if (mappingDao.getForSource(source.id).isNotEmpty()) return getMappingConfigs(source.id)
+        if (source.phoneColumn.isBlank()) return emptyList()
         return listOf(
             SqliteMappingConfig(
                 joinMode = SqliteJoinMode.SINGLE_TABLE,
@@ -382,7 +459,9 @@ class ExternalSqliteSourceRepository(
                 json.optString(index).takeIf { it.isNotBlank() }
             }.distinct()
         }.getOrDefault(emptyList())
+        if (source.phoneColumn.isBlank()) return emptyList()
         return decoded.ifEmpty { listOf(source.phoneColumn) }
+            .filterNot(SqliteDbImporter::isForbiddenPhoneColumnName)
     }
 
     /**
@@ -402,6 +481,9 @@ class ExternalSqliteSourceRepository(
         require(!source.encrypted || !passphrase.isNullOrEmpty()) { "هذه القاعدة مشفرة وتتطلب كلمة المرور." }
         val file = File(source.filePath)
         require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود؛ أعد تحديده." }
+        require(source.phoneColumn.isNotBlank()) {
+            "هذا المصدر مربوط للاستكشاف الشامل للقراءة فقط؛ افتحه من مستعرض قواعد SQLite."
+        }
         val selectedColumn = selectedPhoneColumns(source).firstOrNull { column ->
             SqliteSourceSearchEngine.hasLeadingIndex(file, source.tableName, column, passphrase)
         }
@@ -433,6 +515,23 @@ class ExternalSqliteSourceRepository(
         val name: String,
         val phone: String,
         val sourceName: String
+    )
+
+    data class ComprehensiveSearchMatch(
+        val sourceId: Long,
+        val sourceName: String,
+        val indexed: ExternalSqliteExplorerRepository.IndexedRecordDetails
+    )
+
+    data class ComprehensiveSearchResult(
+        val matches: List<ComprehensiveSearchMatch>,
+        val coverageWarnings: List<String>
+    )
+
+    data class ExplorerRecordSnapshot(
+        val source: ExternalSqliteSourceEntity,
+        val schema: ExternalSqliteExplorerRepository.Schema,
+        val details: ExternalSqliteExplorerRepository.RecordDetails
     )
 
     /**
@@ -585,6 +684,134 @@ class ExternalSqliteSourceRepository(
     }
 
     /**
+     * Searches only full relational sources registered with the read-only marker.
+     * All candidates are found via original leading indexes and then expanded through
+     * indexed relationship keys; an unindexed column is never scanned as a fallback.
+     */
+    suspend fun searchEnabledRelationalRecords(
+        queries: List<String>,
+        isPhoneQuery: Boolean,
+        exactOnly: Boolean = false,
+        limit: Int = 24
+    ): ComprehensiveSearchResult = withContext(Dispatchers.IO) {
+        require(limit in 1..100)
+        val distinctQueries = queries.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinctQueries.isEmpty()) return@withContext ComprehensiveSearchResult(emptyList(), emptyList())
+
+        val result = mutableListOf<ComprehensiveSearchMatch>()
+        val coverageWarnings = mutableListOf<String>()
+        val mode = if (isPhoneQuery) {
+            ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_PHONE
+        } else {
+            ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_NAME
+        }
+        val additionalModes = linkedSetOf(
+            ExternalSqliteExplorerRepository.SearchMode.IMEI_SERIAL,
+            ExternalSqliteExplorerRepository.SearchMode.IMSI_SIM,
+            ExternalSqliteExplorerRepository.SearchMode.CARD_NUMBER,
+            ExternalSqliteExplorerRepository.SearchMode.SEARCH_TEXT,
+            ExternalSqliteExplorerRepository.SearchMode.DEVICE_DATA
+        )
+        dao.getEnabled().forEach { source ->
+            currentCoroutineContext().ensureActive()
+            val remaining = limit - result.size
+            if (remaining <= 0) return@forEach
+            if (source.tableName != ALL_TABLES_READ_ONLY_MARKER) return@forEach
+
+            val file = File(source.filePath)
+            if (!file.isFile || !file.canRead()) {
+                coverageWarnings += "${source.displayName} • لم يُفحص المصدر: الملف غير موجود أو غير قابل للقراءة."
+                return@forEach
+            }
+            val passphrase = resolveReadOnlyPassphrase(source)
+            if (source.encrypted && passphrase.isNullOrEmpty()) {
+                coverageWarnings += "${source.displayName} • لم يُفحص المصدر: قاعدة البيانات مشفرة ولم تُفتح."
+                return@forEach
+            }
+
+            try {
+                val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
+                val unavailableSearchColumns = ExternalSqliteExplorerRepository.unindexedSearchColumns(
+                    schema,
+                    setOf(mode) + additionalModes
+                )
+                unavailableSearchColumns.forEach { column ->
+                    coverageWarnings += "${source.displayName} • حقل لم يشمله البحث لغياب الفهرس الأصلي: $column"
+                }
+                val indexed = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+                    source = source,
+                    schema = schema,
+                    queries = distinctQueries,
+                    passphrase = passphrase,
+                    limit = remaining.coerceAtMost(100),
+                    detailLimit = remaining.coerceAtMost(8),
+                    maxRelatedRecords = 120,
+                    mode = mode,
+                    exactOnly = exactOnly,
+                    additionalModes = additionalModes
+                )
+                indexed.forEach { match ->
+                    result += ComprehensiveSearchMatch(
+                        sourceId = source.id,
+                        sourceName = source.displayName,
+                        indexed = match.copy(
+                            details = match.details.copy(
+                                unavailableSearchColumns = unavailableSearchColumns
+                            )
+                        )
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                coverageWarnings += "${source.displayName} • تعذر فحص المصدر: ${error.message ?: error.javaClass.simpleName}"
+                // Never degrade to a table scan.
+            }
+        }
+
+        ComprehensiveSearchResult(
+            matches = result.distinctBy {
+                "${it.sourceId}|${it.indexed.hit.table}|${it.indexed.hit.rowId}"
+            }.take(limit),
+            coverageWarnings = coverageWarnings.distinct().take(120)
+        )
+    }
+
+    /**
+     * Loads a selected result without exposing its SQLCipher passphrase to the UI. The
+     * credential remains in the repository's memory/Keystore boundary.
+     */
+    suspend fun loadExplorerRecord(
+        sourceId: Long,
+        table: String,
+        rowId: Long
+    ): ExplorerRecordSnapshot = withContext(Dispatchers.IO) {
+        val source = dao.getById(sourceId)
+            ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        require(source.enabled) { "قاعدة البيانات الخارجية معطّلة." }
+        require(source.tableName == ALL_TABLES_READ_ONLY_MARKER) {
+            "هذا المصدر ليس قاعدة شاملة مرتبطة."
+        }
+        val file = File(source.filePath)
+        require(file.isFile && file.canRead()) { "ملف قاعدة البيانات الخارجية غير موجود أو غير قابل للقراءة." }
+        val passphrase = resolveReadOnlyPassphrase(source)
+        if (source.encrypted && passphrase.isNullOrEmpty()) {
+            throw ExternalSqliteCredentialRequiredException("قاعدة البيانات مشفرة ومقفلة. افتحها من إدارة المصادر أولاً.")
+        }
+        val schema = ExternalSqliteExplorerRepository.inspect(source, passphrase)
+        val details = ExternalSqliteExplorerRepository.details(source, schema, table, rowId, passphrase)
+        ExplorerRecordSnapshot(source, schema, details)
+    }
+
+    private fun resolveReadOnlyPassphrase(source: ExternalSqliteSourceEntity): String? {
+        unlockedPassphrases[source.id]?.let { return it }
+        if (!source.encrypted) return null
+        return runCatching { credentialStore.read(source.id) }
+            .getOrNull()
+            ?.also { unlockedPassphrases[source.id] = it }
+    }
+
+    /**
      * The remember option is authoritative: opting out also removes a credential saved earlier.
      * This prevents a stale Keystore-encrypted passphrase from silently surviving re-registration.
      */
@@ -617,6 +844,12 @@ class ExternalSqliteSourceRepository(
         unlockedPassphrases[id] = passphrase
         try {
             val mappings = effectiveMappingConfigs(source)
+            if (mappings.isEmpty() && source.phoneColumn.isBlank()) {
+                ExternalSqliteExplorerRepository.inspect(source, passphrase)
+                dao.updateIndexingState(id, "NOT_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, null)
+                dao.updateNameIndexState(id, "NOT_REQUIRED", source.nameLastIndexedRowId, source.nameLastIndexedKey, null)
+                return
+            }
             require(mappings.isNotEmpty()) { "لا توجد جداول ربط مفعّلة لهذه القاعدة." }
             mappings.forEach { mapping ->
                 val namesColumns = SqliteSourceSearchEngine.inspectTableColumns(
@@ -714,6 +947,13 @@ class ExternalSqliteSourceRepository(
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val passphrase = unlockedPassphrases[sourceId]
         val mappings = effectiveMappingConfigs(source)
+        if (mappings.isEmpty() && source.phoneColumn.isBlank()) {
+            dao.updateStatistics(
+                sourceId, source.sourceRowCount, source.nonEmptyNameCount, source.nonEmptyPhoneCount,
+                "NOT_REQUIRED", System.currentTimeMillis()
+            )
+            return
+        }
         if (mappings.size != 1 || mappings.single().joinMode != SqliteJoinMode.SINGLE_TABLE ||
             mappings.single().phoneColumns.isEmpty()
         ) {
@@ -776,6 +1016,12 @@ class ExternalSqliteSourceRepository(
         val file = File(source.filePath)
         require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود." }
         val mappings = effectiveMappingConfigs(source)
+        if (mappings.isEmpty() && source.phoneColumn.isBlank()) {
+            ExternalSqliteExplorerRepository.inspect(source, passphrase)
+            dao.updateIndexingState(sourceId, "NOT_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, null)
+            dao.updateNameIndexState(sourceId, "NOT_REQUIRED", source.nameLastIndexedRowId, source.nameLastIndexedKey, null)
+            return
+        }
         val hasPhoneIndex = mappings.any { mapping ->
             val phoneTable = mapping.phonesTable ?: mapping.namesTable
             mapping.phoneColumns.isNotEmpty() && mapping.phoneColumns.all { column ->
@@ -1040,6 +1286,8 @@ class ExternalSqliteSourceRepository(
     suspend fun enabledSources() = dao.getEnabled()
 
     companion object {
+        const val ALL_TABLES_READ_ONLY_MARKER = "__ALL_TABLES_READ_ONLY__"
+
         internal fun checkpointForExistingIndex(sidecarExists: Boolean, savedCheckpoint: Long?): Long? =
             if (sidecarExists) savedCheckpoint else null
 

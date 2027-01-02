@@ -65,7 +65,7 @@ jobs:
         uses: android-actions/setup-android@v4.0.4
         with:
           cmdline-tools-version: '12266719'
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6.5.0
@@ -239,7 +239,7 @@ jobs:
         uses: android-actions/setup-android@v4.0.4
         with:
           cmdline-tools-version: '12266719'
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6.5.0
@@ -780,6 +780,8 @@ jobs:
               "BackupStreamingSafetyTests",
               "RoomSqlCipherMigrationTests",
               "SmsArchiveParallelPipelineSqlCipherTests",
+              "NativeRarExtractorInstrumentationTests",
+              "ExternalSqliteExplorerSqlCipherTests",
           )
           missing = [
               name for name in required_classes
@@ -793,6 +795,17 @@ jobs:
 
           required_methods = (
               "threeSharedStringXlsxFiles29_626_5004PreviewAndArchiveAllRowsInSqlCipher",
+              "nativeEngineRegistersRar4Rar5And64BitArchiveSizes",
+              "extractsRar4SqliteDirectlyFromTheFileDescriptorWithStreamingHash",
+              "extractsRar5StoredDatabaseEntryThroughTheNativeFileDescriptorPath",
+              "extractsActuallyCompressedRar5EntryWithUnrarStreamingCallback",
+              "parsesRar5HeaderWithoutFallingBackToJunrarAndRecognizesLargeLengthWidth",
+          "stageZipExtractsRealDeflate64Method9DatabaseAndVerifiesContentHash",
+          "stageZipFallsBackToLibarchiveWhenNativeEocdDetectionFails",
+          "previewsFullSqliteSchemaFromZip64Deflate64WithoutInflatingTheDatabaseTail",
+          "extractsZip64StoredSqliteDatabaseThroughNativeArchiveReader",
+              "threeStagePipelineAndPreallocationHandleLargeRar4Rar5Zip64AndDeflate64",
+              "automaticEightTableLogLayoutSearchAndParentLookupsWorkOnSqlCipher",
           )
           missing_methods = [
               name for name in required_methods
@@ -800,7 +813,7 @@ jobs:
           ]
           if missing_methods:
               raise SystemExit(
-                  "Required six-column XLSX instrumentation methods did not execute: "
+                  "Required XLSX, native RAR, and native ZIP instrumentation methods did not execute: "
                   + ", ".join(missing_methods)
               )
 
@@ -815,18 +828,25 @@ jobs:
           if not summaries:
               raise SystemExit("AndroidJUnitRunner completion summary is missing from logcat.")
           tests, failures, ignored = summaries[-1]
-          if tests < 8:
-              raise SystemExit(f"Expected at least 8 instrumentation tests, but runner reported {tests}.")
+          if tests < 15:
+              raise SystemExit(
+                  f"Expected at least 15 instrumentation tests including large four-format archive pipeline and eight-table SQLCipher explorer tests, but runner reported {tests}."
+              )
           if failures or ignored:
               raise SystemExit(
                   f"Instrumentation tests are not clean: tests={tests}, failures={failures}, ignored={ignored}"
               )
           print(
-              "Verified SQLCipher instrumentation suites: "
+              "Verified Android instrumentation suites: "
               f"{', '.join(required_classes)}; tests={tests}, failures=0, ignored=0."
           )
+          print(
+              "Verified native archive methods: "
+              + ", ".join(required_methods[1:])
+              + "."
+          )
           PY
-          echo "SQLCipher external-source instrumentation tests completed successfully."
+          echo "SQLCipher and native UnRAR instrumentation tests completed successfully."
 
 
       - name: Validate Android 15 emulator script syntax

@@ -31,6 +31,8 @@ import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.importer.SqliteDbImporter
 import com.example.domain.importer.SqliteSourceFileStore
+import com.example.domain.importer.ExternalSqliteExplorerRepository
+import com.example.domain.importer.RarExtractionWorker
 import com.example.domain.importer.SqliteDbInspectionException
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteJoinMode
@@ -55,6 +57,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -191,6 +194,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             _dbState.collect { clearDatabaseScreenIfIdle() }
         }
     }
+
+    suspend fun loadExternalExplorerRecord(
+        sourceId: Long,
+        table: String,
+        rowId: Long
+    ): com.example.domain.importer.ExternalSqliteSourceRepository.ExplorerRecordSnapshot =
+        app.container.externalSqliteSources.loadExplorerRecord(sourceId, table, rowId)
 
     fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
@@ -1646,7 +1656,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
                         runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
                     } ?: throw IllegalStateException("تعذر فتح مستند SAF: $fileName")
-                    val staged = sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize)
+                    val staged = stageExternalSqliteDocument(uri, sourceSize)
                     stagedFile = staged.file
                     copyElapsedMs = android.os.SystemClock.elapsedRealtime() - copyStartedAt
 
@@ -1684,7 +1694,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     errorMessage = error.message ?: error.javaClass.simpleName
                 } finally {
                     if (!ownershipTransferred) {
-                        stagedFile?.let { runCatching { sqliteSourceFileStore.delete(it) } }
+                        stagedFile?.let { staged ->
+                            try {
+                                sqliteSourceFileStore.delete(staged)
+                            } catch (_: Exception) {
+                                // Keep the original registration error; stale staging cleanup is best-effort.
+                            }
+                        }
                     }
                 }
 
@@ -1741,7 +1757,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             // Statistics can scan millions of rows; keep this work off the registration path.
             viewModelScope.launch(Dispatchers.IO) {
                 registeredIds.forEach { sourceId ->
-                    runCatching { app.container.externalSqliteSources.refreshSourceStatistics(sourceId) }
+                    try {
+                        app.container.externalSqliteSources.refreshSourceStatistics(sourceId)
+                    } catch (_: Exception) {
+                        // Statistics are read-only and can be refreshed on the next source visit.
+                    }
                 }
             }
         }
@@ -1800,6 +1820,89 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private fun isSupportedExternalSqliteName(fileName: String): Boolean {
         val extension = fileName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
         return extension in setOf("db", "sqlite", "sqlite3", "zip", "rar")
+    }
+
+    /**
+     * Reads only the SQLite pages required for schema metadata. ZIP/RAR payloads are
+     * prefix-decoded to a bounded temporary file; table rows are never materialized.
+     */
+    fun generateDatabaseSchemaReport(uri: Uri, onReportReady: (String) -> Unit) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var prefixFile: File? = null
+            _dbState.value = _dbState.value.copy(
+                isLoading = true,
+                errorMessage = null,
+                infoMessage = "قراءة صفحات مخطط SQLite الأولى فقط..."
+            )
+            try {
+                val prefix = sqliteSourceFileStore.extractDatabasePrefix(uri)
+                prefixFile = prefix.file
+                val schema = ExternalSqliteExplorerRepository.inspectSchemaPrefix(prefix.file)
+                val fileName = resolveFileName(uri) ?: uri.lastPathSegment ?: "database"
+                val report = buildString {
+                    appendLine("تقرير هيكل قاعدة SQLite")
+                    appendLine("الملف: $fileName")
+                    appendLine("عدد الجداول: ${schema.tables.size}")
+                    appendLine("البادئة المقروءة: ${prefix.prefixBytes} بايت")
+                    appendLine("الحجم المنطقي للقاعدة: ${prefix.logicalDatabaseSizeBytes} بايت")
+                    schema.tables.forEachIndexed { index, table ->
+                        appendLine()
+                        appendLine("${index + 1}. ${table.name}")
+                        appendLine("الأعمدة (${table.columns.size}):")
+                        table.columns.forEach { column ->
+                            val properties = buildList {
+                                if (column.notNull) add("NOT NULL")
+                                if (column.primaryKeyOrder > 0) add("PK#${column.primaryKeyOrder}")
+                            }
+                            append("  • ").append(column.name)
+                            append(" : ").append(column.type.ifBlank { "UNSPECIFIED" })
+                            if (properties.isNotEmpty()) {
+                                append(" [").append(properties.joinToString(", ")).append("]")
+                            }
+                            appendLine()
+                        }
+                        if (table.indexes.isNotEmpty()) {
+                            appendLine("الفهارس (${table.indexes.size}):")
+                            table.indexes.forEach { indexInfo ->
+                                append("  • ").append(indexInfo.name)
+                                append(" (").append(indexInfo.columns.joinToString(", ")).append(")")
+                                if (indexInfo.unique) append(" UNIQUE")
+                                if (indexInfo.partial) append(" PARTIAL")
+                                appendLine()
+                            }
+                        }
+                        val relations = schema.relationships.filter { it.childTable == table.name }
+                        if (relations.isNotEmpty()) {
+                            appendLine("العلاقات:")
+                            relations.forEach { relation ->
+                                appendLine("  • ${relation.childColumn} → ${relation.parentTable}.${relation.parentColumn}")
+                            }
+                        }
+                    }
+                    appendLine()
+                    appendLine("إجمالي العلاقات: ${schema.relationships.size}")
+                    appendLine("ملاحظة: هذا تقرير بنية فقط؛ لم تُقرأ سجلات الجداول.")
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    _dbState.value = _dbState.value.copy(
+                        isLoading = false,
+                        errorMessage = null,
+                        infoMessage = "اكتمل تقرير الهيكل من بادئة محدودة دون فك القاعدة كاملة."
+                    )
+                    onReportReady(report)
+                }
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main.immediate) {
+                    _dbState.value = _dbState.value.copy(
+                        isLoading = false,
+                        errorMessage = "تعذر إعداد تقرير هيكل SQLite: ${error.message ?: error.javaClass.simpleName}"
+                    )
+                }
+            } finally {
+                prefixFile?.delete()
+            }
+        }
     }
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
@@ -1931,10 +2034,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         val state = _dbState.value
         val config = state.mappingConfig
+        val comprehensiveReadOnly = SqliteDbImporter.shouldUseComprehensiveReadOnlyLink(state.tables)
         val source = activeDbSource
         val fileName = state.fileName
-        if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) return
-        if (config.phoneColumns.isEmpty()) {
+        if (source == null || fileName.isNullOrBlank() || state.needsPassphrase ||
+            (!comprehensiveReadOnly && config == null)
+        ) return
+        if (!comprehensiveReadOnly && config!!.phoneColumns.isEmpty()) {
             _dbState.value = state.copy(errorMessage = "حدد عمود رقم واحداً على الأقل قبل تسجيل قاعدة SQLite.")
             return
         }
@@ -1942,26 +2048,38 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             _dbState.value = state.copy(isLoading = true, errorMessage = null)
             try {
                 val registrationStartedAt = android.os.SystemClock.elapsedRealtime()
-                val registration = app.container.externalSqliteSources.registerStagedFile(
-                    stagedFile = source.file,
-                    contentHash = source.contentHash,
-                    sizeBytes = source.sizeBytes,
-                    displayName = fileName,
-                    tableName = config.namesTable,
-                    nameColumn = config.nameColumn,
-                    phoneColumn = config.phoneColumns.first(),
-                    phoneColumns = config.phoneColumns,
-                    passphrase = activeDbPassphrase,
-                    rememberPassphraseForBackground = rememberPassphraseForBackground,
-                    validatePhoneColumnsInSourceTable = config.joinMode == SqliteJoinMode.SINGLE_TABLE,
-                    persistLegacySingleTableMapping = config.joinMode == SqliteJoinMode.SINGLE_TABLE
-                )
-                app.container.externalSqliteSources.saveMappingConfig(
-                    sourceId = registration.source.id,
-                    config = config
-                )
-                // Re-check the final saved mapping so the UI reports the actual native
-                // phone/name index states (rather than leaving the default PENDING label).
+                val registry = app.container.externalSqliteSources
+                val registration = if (comprehensiveReadOnly) {
+                    registry.registerExplorerOnlyStagedFile(
+                        stagedFile = source.file,
+                        contentHash = source.contentHash,
+                        sizeBytes = source.sizeBytes,
+                        displayName = fileName,
+                        passphrase = activeDbPassphrase,
+                        rememberPassphraseForBackground = rememberPassphraseForBackground
+                    )
+                } else {
+                    val manualConfig = requireNotNull(config)
+                    require(manualConfig.phoneColumns.none(SqliteDbImporter::isForbiddenPhoneColumnName)) {
+                        "لا يجوز استخدام id أو أي عمود ينتهي بـ _id كرقم هاتف."
+                    }
+                    val registered = registry.registerStagedFile(
+                        stagedFile = source.file,
+                        contentHash = source.contentHash,
+                        sizeBytes = source.sizeBytes,
+                        displayName = fileName,
+                        tableName = manualConfig.namesTable,
+                        nameColumn = manualConfig.nameColumn,
+                        phoneColumn = manualConfig.phoneColumns.first(),
+                        phoneColumns = manualConfig.phoneColumns,
+                        passphrase = activeDbPassphrase,
+                        rememberPassphraseForBackground = rememberPassphraseForBackground,
+                        validatePhoneColumnsInSourceTable = manualConfig.joinMode == SqliteJoinMode.SINGLE_TABLE,
+                        persistLegacySingleTableMapping = manualConfig.joinMode == SqliteJoinMode.SINGLE_TABLE
+                    )
+                    registry.saveMappingConfig(registered.source.id, manualConfig)
+                    registered
+                }
                 val registrationElapsedMs = android.os.SystemClock.elapsedRealtime() - registrationStartedAt
                 // Ownership has moved to the registry, or the duplicate staging copy was removed.
                 stagedDbFile = null
@@ -1975,6 +2093,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         append(
                             if (registration.alreadyRegistered) {
                                 "قاعدة البيانات مسجلة مسبقاً: ${registration.source.displayName}."
+                            } else if (comprehensiveReadOnly) {
+                                "تم ربط جميع جداول القاعدة كمصدر خارجي للقراءة فقط؛ لم تُنقل أي صفوف إلى دليل الهاتف ولم تُنشأ فهارس أو ملفات جانبية."
                             } else {
                                 "تم ربط قاعدة البيانات كمصدر خارجي للبحث دون نسخ سجلاتها إلى قاعدة التطبيق. حالة الفهرسة: ${registration.source.indexingState}."
                             }
@@ -1990,11 +2110,21 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 )
-                // Native index-state verification and aggregate statistics must not block the
-                // registration UI. Statistics are read-only and may scan a very large source.
-                viewModelScope.launch(Dispatchers.IO) {
-                    runCatching { app.container.externalSqliteSources.prepareSource(registration.source.id) }
-                    runCatching { app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id) }
+                // Contact-source mapping preparation applies only to the simple one-to-three-table
+                // path. Comprehensive sources deliberately have no phone mapping or index task.
+                if (!comprehensiveReadOnly) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            registry.prepareSource(registration.source.id)
+                        } catch (_: Exception) {
+                            // Preparation failures remain visible through the source's persisted state.
+                        }
+                        try {
+                            registry.refreshSourceStatistics(registration.source.id)
+                        } catch (_: Exception) {
+                            // Statistics can be refreshed independently when the source is opened again.
+                        }
+                    }
                 }
             } catch (error: Exception) {
                 _dbState.value = _dbState.value.copy(
@@ -2006,8 +2136,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateDatabaseMapping(config: SqliteMappingConfig) {
+        val safeConfig = config.copy(
+            phoneColumns = config.phoneColumns.filterNot(SqliteDbImporter::isForbiddenPhoneColumnName)
+        )
         _dbState.value = _dbState.value.copy(
-            mappingConfig = config,
+            mappingConfig = safeConfig,
             previewSummary = null,
             reimportDiff = null
         )
@@ -2169,13 +2302,98 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      * Stage a private, seekable copy instead; SQLite and SQLCipher then receive a normal app-owned
      * path. The source document is opened read-only and is never modified.
      */
+    private suspend fun stageExternalSqliteDocument(
+        uri: Uri,
+        expectedSizeBytes: Long,
+        onInlineProgress: (Long) -> Unit = {}
+    ): SqliteSourceFileStore.StagedSource {
+        // The compressed archive length does not reveal the uncompressed entry size. Route every
+        // RAR through the serialized foreground worker so even a small compressed 26 GiB entry
+        // cannot accidentally run as an ordinary in-process staging operation.
+        if (!sqliteSourceFileStore.isRarArchive(uri)) {
+            return sqliteSourceFileStore.stage(uri, expectedSizeBytes, onInlineProgress)
+        }
+
+        // SAF's persistable grant lets WorkManager reopen the original document after process death.
+        try {
+            app.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            // Some providers grant only transient access; the immediate worker can still use the URI.
+        }
+        val request = OneTimeWorkRequestBuilder<RarExtractionWorker>()
+            .setInputData(
+                workDataOf(
+                    RarExtractionWorker.KEY_URI to uri.toString(),
+                    RarExtractionWorker.KEY_EXPECTED_SIZE to expectedSizeBytes
+                )
+            )
+            .addTag(RarExtractionWorker.TAG)
+            .build()
+        // A single append-only chain prevents several multi-gigabyte decompressions from
+        // competing for the device's native memory and internal storage at the same time.
+        workManager.enqueueUniqueWork(
+            RAR_EXTRACTION_UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        ).result.get()
+
+        var completedWorkInfo: WorkInfo? = null
+        withContext(Dispatchers.IO) {
+            while (completedWorkInfo == null) {
+                currentCoroutineContext().ensureActive()
+                // getWorkInfoById is part of WorkManager's stable base API. Query it on IO and
+                // poll at a relaxed interval rather than depending on newer KTX Flow extensions.
+                val info = workManager.getWorkInfoById(request.id).get()
+                if (info != null) {
+                    val stage = info.progress.getString(RarExtractionWorker.KEY_STAGE)
+                    if (!stage.isNullOrBlank()) {
+                        _dbState.value = _dbState.value.copy(infoMessage = stage)
+                    }
+                    if (info.state.isFinished) completedWorkInfo = info
+                }
+                if (completedWorkInfo == null) delay(350L)
+            }
+        }
+        val workInfo = completedWorkInfo
+            ?: throw IllegalStateException("تعذر استرجاع حالة مهمة استخراج RAR.")
+        if (workInfo.state != WorkInfo.State.SUCCEEDED) {
+            throw IllegalStateException(
+                workInfo.outputData.getString(RarExtractionWorker.KEY_ERROR)
+                    ?: "فشلت مهمة استخراج قاعدة البيانات من RAR."
+            )
+        }
+
+        val path = workInfo.outputData.getString(RarExtractionWorker.KEY_RESULT_PATH)
+            ?: throw IllegalStateException("لم تُرجع مهمة RAR مسار قاعدة البيانات المستخرجة.")
+        val stagedFile = File(path)
+        val expectedDirectory = File(app.filesDir, "sqlite-sources").canonicalFile
+        check(stagedFile.canonicalFile.parentFile == expectedDirectory && stagedFile.isFile) {
+            "مسار staging الذي أعادته مهمة RAR غير صالح."
+        }
+        val size = workInfo.outputData.getLong(RarExtractionWorker.KEY_RESULT_SIZE, -1L)
+        val sha256 = workInfo.outputData.getString(RarExtractionWorker.KEY_RESULT_SHA256)
+            ?: throw IllegalStateException("لم تُرجع مهمة RAR بصمة SHA-256.")
+        check(size >= 16L && stagedFile.length() == size) {
+            "حجم ملف قاعدة البيانات المستخرج لا يطابق نتيجة مهمة RAR."
+        }
+        return SqliteSourceFileStore.StagedSource(
+            file = stagedFile,
+            originalUri = uri.toString(),
+            sizeBytes = size,
+            sha256 = sha256
+        )
+    }
+
     private suspend fun openSqliteSource(uri: Uri): OpenedSqliteSource {
         // stage() detects SQLite, ZIP, RAR4 and RAR5 from content signatures.
         // The compressed SAF source remains read-only; only the extracted DB is staged.
         val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
             runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
         } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
-        val staged = sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize) { copied ->
+        val staged = stageExternalSqliteDocument(uri, sourceSize) { copied ->
             _dbState.value = _dbState.value.copy(
                 infoMessage = "تجهيز قاعدة البيانات في مساحة داخلية آمنة: ${formatSize(copied)}"
             )
@@ -2221,6 +2439,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         private const val SQLITE_BATCH_WORKERS = 4
+        private const val RAR_EXTRACTION_UNIQUE_WORK_NAME = "large-rar-extraction-queue"
         private const val MAX_EXTERNAL_SQLITE_FILES = 500
         private const val MAX_EXTERNAL_SQLITE_FOLDER_DEPTH = 32
         private const val STREAMING_SQLITE_THRESHOLD_BYTES = 64L * 1024L * 1024L

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -17,6 +18,7 @@ import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.DaleelApplication
+import com.example.ui.theme.ThemeMode
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +73,14 @@ class DaleelCallScreeningService : CallScreeningService() {
                     CallerOverlayManager.showOverlay(
                         context = applicationContext,
                         result = result,
-                        isOutgoing = isOutgoing
+                        isOutgoing = isOutgoing,
+                        isDarkTheme = when (prefs.themeMode) {
+                            ThemeMode.DARK -> true
+                            ThemeMode.LIGHT -> false
+                            ThemeMode.SYSTEM -> (
+                                resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                            ) == Configuration.UI_MODE_NIGHT_YES
+                        }
                     )
                     registerOneShotIdleDismiss()
                 }
