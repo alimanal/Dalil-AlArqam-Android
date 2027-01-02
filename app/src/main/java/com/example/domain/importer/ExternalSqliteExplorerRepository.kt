@@ -85,6 +85,7 @@ object ExternalSqliteExplorerRepository {
                     "companys_numbers" -> column in setOf("number", "sim_numbers")
                     "contacts_nambers", "contacts_nambers2" -> column == "phones"
                     "nambers_logs", "search_logs" -> column == "search_field"
+                    "rowdata" -> column == "phone_accounts"
                     "sources_data" -> column == "number"
                     else -> false
                 }
@@ -543,7 +544,8 @@ object ExternalSqliteExplorerRepository {
         detailLimit: Int = 8,
         maxRelatedRecords: Int = 120,
         mode: SearchMode = SearchMode.ALL,
-        exactOnly: Boolean = false
+        exactOnly: Boolean = false,
+        additionalModes: Set<SearchMode> = emptySet()
     ): List<IndexedRecordDetails> = withContext(Dispatchers.IO) {
         require(limit in 1..500)
         require(detailLimit in 1..24)
@@ -552,19 +554,37 @@ object ExternalSqliteExplorerRepository {
         if (terms.isEmpty()) return@withContext emptyList()
         withHandle(source, passphrase) { db ->
             val hits = mutableListOf<SearchHit>()
+            val seenRecords = linkedSetOf<Pair<String, Long>>()
+            val searchModes = (listOf(mode) + additionalModes).distinct()
             for (term in terms) {
                 if (hits.size >= limit) break
-                hits += searchIndexedWithHandle(
-                    db = db,
-                    schema = schema,
-                    term = term,
-                    limit = limit - hits.size,
-                    mode = mode,
-                    exactOnly = exactOnly
-                )
+                // Query each requested indexed field family in the same read-only session.
+                // Interleave candidates so a popular phone column cannot consume the whole
+                // result budget before IMEI/IMSI/SIM/card/device fields are considered.
+                val candidatesByMode = searchModes.map { candidateMode ->
+                    searchIndexedWithHandle(
+                        db = db,
+                        schema = schema,
+                        term = term,
+                        limit = limit,
+                        mode = candidateMode,
+                        exactOnly = exactOnly
+                    )
+                }
+                val maximumCandidates = candidatesByMode.maxOfOrNull { it.size } ?: 0
+                for (candidateIndex in 0 until maximumCandidates) {
+                    candidatesByMode.forEach { candidates ->
+                        if (hits.size < limit && candidateIndex < candidates.size) {
+                            val candidate = candidates[candidateIndex]
+                            if (seenRecords.add(candidate.table to candidate.rowId)) {
+                                hits += candidate
+                            }
+                        }
+                    }
+                    if (hits.size >= limit) break
+                }
             }
-            hits.distinctBy { it.table to it.rowId }
-                .take(detailLimit)
+            hits.take(detailLimit)
                 .mapNotNull { hit ->
                     runCatching {
                         IndexedRecordDetails(

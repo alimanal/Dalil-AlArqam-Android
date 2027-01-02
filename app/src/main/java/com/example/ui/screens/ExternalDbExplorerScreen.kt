@@ -860,6 +860,51 @@ private fun ExplorerLoadingCard() {
     }
 }
 
+
+private fun explorerFieldGroupTitle(column: String): String = when (column.substringAfterLast('.').lowercase()) {
+    "number", "numbers", "phones", "sim_numbers", "search_field", "phone_serial",
+    "sim_imei", "imei_number", "imsi", "imsi_number", "sim" -> "الأرقام ومعرّفات الاتصال"
+    "name", "names", "phone_accounts" -> "الأسماء والحسابات"
+    "card_number", "card_type", "activation_state", "activation_address", "activation_date" ->
+        "بيانات البطاقة والتفعيل"
+    "created_at", "date", "note", "source", "source_code" -> "السجلات والمصادر"
+    else -> "بيانات أخرى"
+}
+
+@Composable
+private fun ExplorerRecordFields(fields: List<Pair<String, String?>>) {
+    fields.groupBy { explorerFieldGroupTitle(it.first) }.forEach { (groupTitle, groupFields) ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+        ) {
+            Text(
+                groupTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            groupFields.forEach { (key, value) ->
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = DaleelSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        key,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        value?.takeIf { it.isNotBlank() } ?: "—",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ExplorerRecordDetailsCard(
     details: ExternalSqliteExplorerRepository.RecordDetails
@@ -883,13 +928,7 @@ private fun ExplorerRecordDetailsCard(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
-            details.record.fields.forEach { (key, value) ->
-                Text(
-                    "$key: ${value ?: "—"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            ExplorerRecordFields(details.record.fields)
             details.related.forEach { section ->
                 Text(
                     section.title,
@@ -906,10 +945,12 @@ private fun ExplorerRecordDetailsCard(
                 }
                 section.records.forEach { related ->
                     Text(
-                        "ROWID ${related.rowId}: " +
-                            related.fields.take(4).joinToString { "${it.first}=${it.second.orEmpty()}" },
-                        style = MaterialTheme.typography.bodySmall
+                        "${related.table} • ROWID ${related.rowId}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    ExplorerRecordFields(related.fields)
                 }
             }
         }

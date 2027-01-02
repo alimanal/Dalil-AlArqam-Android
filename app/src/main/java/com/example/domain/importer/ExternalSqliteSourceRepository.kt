@@ -721,7 +721,14 @@ class ExternalSqliteSourceRepository(
                     detailLimit = remaining.coerceAtMost(8),
                     maxRelatedRecords = 120,
                     mode = mode,
-                    exactOnly = exactOnly
+                    exactOnly = exactOnly,
+                    additionalModes = linkedSetOf(
+                        ExternalSqliteExplorerRepository.SearchMode.IMEI_SERIAL,
+                        ExternalSqliteExplorerRepository.SearchMode.IMSI_SIM,
+                        ExternalSqliteExplorerRepository.SearchMode.CARD_NUMBER,
+                        ExternalSqliteExplorerRepository.SearchMode.SEARCH_TEXT,
+                        ExternalSqliteExplorerRepository.SearchMode.DEVICE_DATA
+                    )
                 )
                 indexed.forEach { match ->
                     result += ComprehensiveSearchMatch(

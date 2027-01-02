@@ -31,7 +31,7 @@ class CallerOverlayManagerUiTests {
             namesByFrequency = emptyList(),
             totalMatchingEntries = 1,
             externalRelationshipDetails = listOf(
-                "logsdb • companys_numbers • ROWID 10 • companys_numbers.activation_state: صنعاء • companys_numbers.card_number: 12345"
+                "logsdb • companys_numbers • ROWID 10 • companys_numbers.activation_state: صنعاء • companys_numbers.activation_state: عدن • companys_numbers.card_number: 12345"
             ),
             externalRecordTargets = listOf(
                 CallerExternalRecordTarget(
@@ -63,7 +63,11 @@ class CallerOverlayManagerUiTests {
         assertNotNull(detailsButton)
         assertEquals("عرض التفاصيل الكاملة", (detailsButton as TextView).text.toString())
         assertEquals(
-            listOf("activation_state" to "صنعاء", "card_number" to "12345"),
+            listOf(
+                "activation_state" to "صنعاء",
+                "activation_state" to "عدن",
+                "card_number" to "12345"
+            ),
             CallerOverlayManager.importantOverlayFields(result.externalRelationshipDetails)
         )
     }

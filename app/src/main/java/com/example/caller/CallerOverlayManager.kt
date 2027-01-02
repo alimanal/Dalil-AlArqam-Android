@@ -210,7 +210,8 @@ object CallerOverlayManager {
     internal fun importantOverlayFields(details: List<String>): List<Pair<String, String>> {
         val supported = setOf(
             "activation_state", "activation_address", "card_number", "card_type",
-            "source", "phone_accounts", "imei_number", "imsi_number"
+            "source", "phone_accounts", "imei_number", "imsi_number",
+            "phone_serial", "sim_imei", "sim_numbers", "sim"
         )
         return details.asSequence()
             .flatMap { it.split(" • ").asSequence() }
@@ -221,8 +222,10 @@ object CallerOverlayManager {
                 val value = part.substring(separator + 2).trim()
                 if (key in supported && value.isNotBlank()) key to value else null
             }
-            .distinctBy { it.first }
-            .take(8)
+            // A column can legitimately have several values. Deduplicate exact pairs only;
+            // deduplicating by key silently discarded every value after the first.
+            .distinct()
+            .take(12)
             .toList()
     }
 
@@ -483,8 +486,10 @@ object CallerOverlayManager {
                         "card_type" -> "نوع البطاقة"
                         "source" -> "المصدر"
                         "phone_accounts" -> "الحسابات"
-                        "imei_number" -> "IMEI"
+                        "imei_number", "sim_imei" -> "IMEI"
                         "imsi_number" -> "IMSI"
+                        "phone_serial" -> "الرقم التسلسلي"
+                        "sim_numbers", "sim" -> "رقم الشريحة"
                         else -> key
                     }
                     val baseColor = when (key) {

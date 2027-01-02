@@ -350,6 +350,56 @@ class ExternalSqliteExplorerRepositoryTests {
         ).first { it.hit.table == "contacts_nambers" }
         assertEquals("Alice", nameResult.details.record.fields.toMap()["name"])
 
+        val identifierResults = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+            source = source,
+            schema = schema,
+            queries = listOf("IMEI-001"),
+            limit = 24,
+            detailLimit = 12,
+            maxRelatedRecords = 40,
+            mode = ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_NAME,
+            additionalModes = linkedSetOf(
+                ExternalSqliteExplorerRepository.SearchMode.IMEI_SERIAL,
+                ExternalSqliteExplorerRepository.SearchMode.IMSI_SIM,
+                ExternalSqliteExplorerRepository.SearchMode.CARD_NUMBER,
+                ExternalSqliteExplorerRepository.SearchMode.SEARCH_TEXT,
+                ExternalSqliteExplorerRepository.SearchMode.DEVICE_DATA
+            )
+        )
+        assertTrue(identifierResults.any {
+            it.hit.table == "companys_numbers" && it.hit.column == "imei_number"
+        })
+        assertTrue(identifierResults.any {
+            it.hit.table == "rowdata" && it.hit.column == "sim_imei"
+        })
+
+        val accountPhoneResults = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+            source = source,
+            schema = schema,
+            queries = listOf("777100006"),
+            limit = 12,
+            detailLimit = 4,
+            maxRelatedRecords = 20,
+            mode = ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_PHONE
+        )
+        assertTrue(accountPhoneResults.any {
+            it.hit.table == "rowdata" && it.hit.column == "phone_accounts"
+        })
+
+        val cardIdentifierResults = ExternalSqliteExplorerRepository.searchIndexedDetailsBatch(
+            source = source,
+            schema = schema,
+            queries = listOf("CARD-001"),
+            limit = 12,
+            detailLimit = 4,
+            maxRelatedRecords = 20,
+            mode = ExternalSqliteExplorerRepository.SearchMode.COMPREHENSIVE_NAME,
+            additionalModes = setOf(ExternalSqliteExplorerRepository.SearchMode.CARD_NUMBER)
+        )
+        assertTrue(cardIdentifierResults.any {
+            it.hit.table == "companys_numbers" && it.hit.column == "card_number"
+        })
+
         assertEquals(before, sha256(sourceFile))
     }
 
